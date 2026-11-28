@@ -1,0 +1,32 @@
+# Prototype architecture
+
+## Components
+
+- **CLI (`research_factory.cli`)** exposes `plan`, `approve`, and `run` as separate steps.
+- **Role pipeline (`research_factory.agents`)** performs deterministic intake, method review, protocol design, plan review, and results analysis. Role contracts are described in `agents/`.
+- **Plan and approval store** writes drafts below `plans/` and a separate approval record containing the plan's SHA-256 digest.
+- **Trusted experiment plugin** (`toy_optimization`) runs the built-in objective with a fixed algorithm, bounds, seed, and maximum evaluation count.
+- **Run recorder** writes the local manifest, CSV, plan, approval, and report under `runs/<MLflow-run-id>/`.
+- **MLflow adapter** stores tracking metadata in `mlflow/tracking.db` and artifacts below `mlflow/artifacts/`.
+
+## State transitions
+
+```text
+request → draft plan → reviewed plan → explicit approval → execution → recorded result
+                 │            │                │
+                 └────────────┴── invalid/ineligible plans stop before execution
+```
+
+Approval is a separate CLI action. It displays the hypothesis, method, constraints, budget, seed, and scope note, then requires the exact phrase `APPROVE <plan-id>`. The approval file binds that confirmation to the exact plan bytes. `run` recomputes the local reviews, checks the approval digest, and verifies that the selected trusted plugin is installed before opening the MLflow run.
+
+## Trust boundaries
+
+- Request text is parsed as data. It is never evaluated as Python or passed to a shell.
+- The executable protocol is assembled by the local designer and checked against the supported plugin. The runner has no arbitrary command or code field.
+- Execution refuses unsupported experiment identifiers, malformed review state, changed plans, and evaluation budgets outside the configured limit.
+- The local demo has no network access requirement. MLflow tracking is local; failure to initialize MLflow stops execution.
+- Plans, prompts, run outputs, the local tracking database, and artifacts are ignored by Git by default.
+
+## Extension points
+
+Add new trusted experiment plugins behind the same structured protocol and resource checks. Add a model-backed planner only after selecting a provider and credentials; its output should pass through the same local review and human approval steps. A future SSH adapter should receive the already approved specification, use a constrained host configuration, and return logs and artifacts to the same run record.

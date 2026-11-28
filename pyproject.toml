@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-research-factory"
+version = "0.1.0"
+description = "An approval-gated local research experiment workflow prototype"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "mlflow>=2.17,<4",
+]
+
+[project.scripts]
+research-factory = "research_factory.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
