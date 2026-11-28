@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents import results_analyst_agent
-from .approval import load_valid_approval
+from .approval import load_valid_approval, sha256_file
 from .experiments.toy_optimization import run as run_toy_optimization
 from .tracking import mlflow_run
 
@@ -36,6 +36,24 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
     protocol = plan["protocol"]
     if protocol.get("experiment_id") != "toy-optimization":
         raise ValueError("No trusted runner is installed for this experiment identifier.")
+    previous_run = plan.get("previous_run")
+    if previous_run:
+        parent_manifest = project_root / "runs" / previous_run["run_id"] / "manifest.json"
+        if not parent_manifest.is_file() or sha256_file(parent_manifest) != previous_run.get("manifest_sha256"):
+            raise ValueError("The previous run record changed or is missing. Create and approve a fresh follow-up plan.")
+        parent_data = json.loads(parent_manifest.read_text(encoding="utf-8"))
+        recorded_context = {
+            "run_id": parent_data.get("run_id"),
+            "experiment_id": parent_data.get("experiment_id"),
+            "status": parent_data.get("status"),
+            "metrics": parent_data.get("metrics"),
+            "parameters": parent_data.get("parameters"),
+            "campaign_id": parent_data.get("campaign_id"),
+            "iteration": parent_data.get("iteration", 1),
+        }
+        expected_context = {key: previous_run.get(key) for key in recorded_context}
+        if recorded_context != expected_context:
+            raise ValueError("Follow-up evidence does not match the recorded parent run.")
     source_revision = _source_revision(project_root)
 
     with mlflow_run(project_root, plan, approval) as tracked:
@@ -53,6 +71,7 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                 trials=int(protocol["trials"]),
                 seed=int(protocol["seed"]),
                 output_dir=run_dir,
+                search_bounds=protocol.get("search_bounds"),
             )
             report = results_analyst_agent(metrics, plan)
             (run_dir / "report.md").write_text(report, encoding="utf-8")
@@ -63,7 +82,14 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                 "approved_at": approval["approved_at"],
                 "source_revision": source_revision,
                 "experiment_id": protocol["experiment_id"],
-                "parameters": {"trials": int(protocol["trials"]), "seed": int(protocol["seed"])},
+                "campaign_id": plan.get("lineage", {}).get("campaign_id", plan["plan_id"]),
+                "iteration": plan.get("lineage", {}).get("iteration", 1),
+                "parent_run_id": plan.get("lineage", {}).get("parent_run_id"),
+                "parameters": {
+                    "trials": int(protocol["trials"]),
+                    "seed": int(protocol["seed"]),
+                    "search_bounds": protocol.get("search_bounds", {"x": [-5.0, 5.0], "y": [-5.0, 5.0]}),
+                },
                 "metrics": metrics,
                 "started_at": tracked.started_at,
                 "completed_at": datetime.now(timezone.utc).isoformat(),
@@ -78,6 +104,10 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                     "experiment_id": protocol["experiment_id"],
                     "trials": int(protocol["trials"]),
                     "seed": int(protocol["seed"]),
+                    "search_x_min": protocol.get("search_bounds", {"x": [-5.0, 5.0]})["x"][0],
+                    "search_x_max": protocol.get("search_bounds", {"x": [-5.0, 5.0]})["x"][1],
+                    "search_y_min": protocol.get("search_bounds", {"y": [-5.0, 5.0]})["y"][0],
+                    "search_y_max": protocol.get("search_bounds", {"y": [-5.0, 5.0]})["y"][1],
                     "source_revision": source_revision,
                     "plan_sha256": approval["plan_sha256"],
                 }
@@ -87,6 +117,9 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
             tracked.set_tags(
                 {
                     "plan_id": plan["plan_id"],
+                    "campaign_id": plan.get("lineage", {}).get("campaign_id", plan["plan_id"]),
+                    "iteration": str(plan.get("lineage", {}).get("iteration", 1)),
+                    "parent_run_id": str(plan.get("lineage", {}).get("parent_run_id") or ""),
                     "approval_status": "approved",
                     "workflow": "agentic-research-factory",
                     "experiment_id": protocol["experiment_id"],
@@ -106,7 +139,14 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                     "approved_at": approval["approved_at"],
                     "source_revision": source_revision,
                     "experiment_id": protocol["experiment_id"],
-                    "parameters": {"trials": int(protocol["trials"]), "seed": int(protocol["seed"])},
+                    "campaign_id": plan.get("lineage", {}).get("campaign_id", plan["plan_id"]),
+                    "iteration": plan.get("lineage", {}).get("iteration", 1),
+                    "parent_run_id": plan.get("lineage", {}).get("parent_run_id"),
+                    "parameters": {
+                        "trials": int(protocol["trials"]),
+                        "seed": int(protocol["seed"]),
+                        "search_bounds": protocol.get("search_bounds", {"x": [-5.0, 5.0], "y": [-5.0, 5.0]}),
+                    },
                     "started_at": tracked.started_at,
                     "files": ["plan.json", "approval.json", "error.txt", "manifest.json"],
                 }

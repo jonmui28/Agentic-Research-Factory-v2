@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ def _load_plan(path: Path) -> dict[str, Any]:
     if not resolved.is_file():
         raise FileNotFoundError(f"Plan file not found: {resolved}")
     value = json.loads(resolved.read_text(encoding="utf-8"))
-    if not isinstance(value, dict) or value.get("schema_version") != 1:
+    if not isinstance(value, dict) or value.get("schema_version") not in (1, 2):
         raise ValueError("Unsupported or malformed plan file.")
     validate_plan(value)
     return value
@@ -37,7 +38,8 @@ def _plan_command(args: argparse.Namespace) -> int:
     if not request_path.is_file():
         raise FileNotFoundError(f"Request file not found: {request_path}")
     request_text = request_path.read_text(encoding="utf-8")
-    plan = create_plan(request_text, trials=args.trials, seed=args.seed)
+    previous_run = _previous_run_context(args.from_run) if args.from_run else None
+    plan = create_plan(request_text, trials=args.trials, seed=args.seed, previous_run=previous_run)
     PLANS_DIR.mkdir(parents=True, exist_ok=True)
     plan_path = PLANS_DIR / f"{plan['plan_id']}.json"
     plan_path.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -45,6 +47,33 @@ def _plan_command(args: argparse.Namespace) -> int:
     print(f"\nDraft saved: {plan_path}")
     print("Plan review: " + ("eligible for approval" if plan["plan_review"]["eligible_for_approval"] else "needs revision"))
     return 0 if plan["plan_review"]["eligible_for_approval"] else 2
+
+
+def _previous_run_context(run_id: str) -> dict[str, Any]:
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise ValueError("Run IDs must be 32-character MLflow hexadecimal IDs.")
+    manifest_path = PROJECT_ROOT / "runs" / run_id / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Completed local run manifest not found: {manifest_path}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("run_id") != run_id:
+        raise ValueError("The local run manifest is malformed or does not match the requested run ID.")
+    if not isinstance(manifest.get("metrics"), dict) or not isinstance(manifest.get("parameters"), dict):
+        raise ValueError("The local run manifest is missing metrics or parameters.")
+    if manifest.get("status") != "FINISHED":
+        raise ValueError("Only a successfully completed run can seed a follow-up plan.")
+    if manifest.get("experiment_id") != "toy-optimization":
+        raise ValueError("Only the local toy-optimization experiment supports follow-up plans.")
+    return {
+        "run_id": run_id,
+        "manifest_sha256": sha256_file(manifest_path),
+        "experiment_id": manifest["experiment_id"],
+        "status": manifest["status"],
+        "metrics": manifest["metrics"],
+        "parameters": manifest["parameters"],
+        "campaign_id": manifest.get("campaign_id"),
+        "iteration": manifest.get("iteration", 1),
+    }
 
 
 def _approve_command(args: argparse.Namespace) -> int:
@@ -59,6 +88,12 @@ def _approve_command(args: argparse.Namespace) -> int:
     print(f"Request method: {plan['intake']['proposed_method']}")
     print(f"Constraints: {plan['intake']['constraints'] or '(none specified)'}")
     print(f"Evaluations: {plan['protocol']['trials']} | Seed: {plan['protocol']['seed']}")
+    search_bounds = plan["protocol"].get("search_bounds", {"x": [-5.0, 5.0], "y": [-5.0, 5.0]})
+    print(f"Search bounds: {search_bounds}")
+    lineage = plan.get("lineage", {"campaign_id": plan["plan_id"], "iteration": 1})
+    print(f"Campaign: {lineage['campaign_id']} | Iteration: {lineage['iteration']}")
+    if plan.get("next_step_suggestion"):
+        print(f"Follow-up rationale: {plan['next_step_suggestion']['rationale']}")
     print(f"Scope: {plan['scope_note']}")
     phrase = f"APPROVE {plan['plan_id']}"
     response = input(f"Type exactly '{phrase}' to approve this plan: ").strip()
@@ -75,7 +110,8 @@ def _run_command(args: argparse.Namespace) -> int:
     plan_path = args.plan.expanduser().resolve()
     plan = _load_plan(plan_path)
     run_dir = run_approved_plan(plan_path, plan, PROJECT_ROOT)
-    print(f"Experiment finished. Local results: {run_dir}")
+    print(f"Experiment finished. MLflow run ID: {run_dir.name}")
+    print(f"Local results: {run_dir}")
     print(f"MLflow tracking database: {PROJECT_ROOT / 'mlflow' / 'tracking.db'}")
     return 0
 
@@ -91,6 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--request", type=Path, required=True, help="Markdown request file.")
     plan.add_argument("--trials", type=int, default=250, help="Evaluation budget, 1 to 2,000 (default: 250).")
     plan.add_argument("--seed", type=int, default=7, help="Reproducible random seed (default: 7).")
+    plan.add_argument("--from-run", help="Create an adaptive follow-up plan from a completed local run ID.")
     plan.set_defaults(handler=_plan_command)
 
     approve = commands.add_parser("approve", help="Approve one exact eligible plan revision.")

@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime, timezone
+from math import isfinite
 from typing import Any
 
 
 SUPPORTED_EXPERIMENT = "toy-optimization"
 MAX_TRIALS = 2_000
+GLOBAL_BOUNDS = {"x": [-5.0, 5.0], "y": [-5.0, 5.0]}
 
 
 def _sections(markdown: str) -> dict[str, str]:
@@ -83,9 +85,55 @@ def methods_reviewer_agent(intake: dict[str, Any], trials: int) -> dict[str, Any
     }
 
 
+def next_step_proposer_agent(previous_run: dict[str, Any]) -> dict[str, Any]:
+    """Suggest a bounded local refinement from the preceding toy run."""
+    metrics = previous_run.get("metrics", {})
+    parameters = previous_run.get("parameters", {})
+    try:
+        center = {axis: float(metrics[f"best_{axis}"]) for axis in GLOBAL_BOUNDS}
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("Previous run is missing valid best-point metrics.") from error
+
+    prior_bounds = parameters.get("search_bounds", GLOBAL_BOUNDS)
+    bounds: dict[str, list[float]] = {}
+    for axis, (global_low, global_high) in GLOBAL_BOUNDS.items():
+        try:
+            low, high = (float(value) for value in prior_bounds[axis])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("Previous run has malformed search bounds.") from error
+        if not global_low <= low < high <= global_high:
+            raise ValueError("Previous run search bounds are outside the supported domain.")
+        radius = max((high - low) / 4.0, 0.05)
+        bounds[axis] = [
+            round(max(global_low, center[axis] - radius), 12),
+            round(min(global_high, center[axis] + radius), 12),
+        ]
+        if bounds[axis][0] >= bounds[axis][1]:
+            raise ValueError("Previous best point produced an empty follow-up search interval.")
+
+    return {
+        "agent": "next_step_proposer",
+        "status": "complete",
+        "strategy": "local_uniform_refinement",
+        "search_bounds": bounds,
+        "rationale": (
+            "Center the next uniform-search batch on the previous best observed point and "
+            "halve each interval width, while keeping the search inside the toy domain."
+        ),
+        "based_on_run_id": previous_run["run_id"],
+    }
+
+
 def experimental_designer_agent(
-    intake: dict[str, Any], methods_review: dict[str, Any], trials: int, seed: int
+    intake: dict[str, Any], methods_review: dict[str, Any], trials: int, seed: int,
+    suggestion: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    search_bounds = suggestion["search_bounds"] if suggestion else GLOBAL_BOUNDS
+    method = (
+        "Uniform random search inside bounds proposed from the previous best point."
+        if suggestion
+        else "Uniform random search over x and y in [-5, 5]."
+    )
     return {
         "agent": "experimental_designer",
         "status": "complete",
@@ -93,7 +141,8 @@ def experimental_designer_agent(
             "experiment_id": SUPPORTED_EXPERIMENT,
             "objective": "f(x, y) = (x - 2.5)^2 + (y + 1.5)^2",
             "known_optimum": {"x": 2.5, "y": -1.5, "value": 0.0},
-            "method": "Uniform random search over x and y in [-5, 5].",
+            "method": method,
+            "search_bounds": search_bounds,
             "trials": trials,
             "seed": seed,
             "metrics": ["best_objective", "best_x", "best_y", "evaluations", "runtime_seconds"],
@@ -107,7 +156,8 @@ def experimental_designer_agent(
 
 
 def plan_reviewer_agent(
-    intake: dict[str, Any], methods_review: dict[str, Any], protocol: dict[str, Any]
+    intake: dict[str, Any], methods_review: dict[str, Any], protocol: dict[str, Any],
+    suggestion: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     checks = {
         "hypothesis_present": bool(intake["hypothesis"].strip()),
@@ -115,6 +165,13 @@ def plan_reviewer_agent(
         and intake["experiment_id"] == SUPPORTED_EXPERIMENT,
         "method_compatible": methods_review["checks"]["supported_method"],
         "budget_bounded": 1 <= protocol["protocol"]["trials"] <= MAX_TRIALS,
+        "search_bounds_bounded": all(
+            GLOBAL_BOUNDS[axis][0] <= protocol["protocol"]["search_bounds"][axis][0]
+            < protocol["protocol"]["search_bounds"][axis][1]
+            <= GLOBAL_BOUNDS[axis][1]
+            for axis in GLOBAL_BOUNDS
+        ),
+        "followup_has_previous_run": suggestion is None or bool(suggestion.get("based_on_run_id")),
         "approval_required": True,
     }
     eligible = all(checks.values()) and methods_review["status"] == "eligible"
@@ -127,16 +184,32 @@ def plan_reviewer_agent(
     }
 
 
-def create_plan(request_text: str, trials: int = 250, seed: int = 7) -> dict[str, Any]:
+def create_plan(
+    request_text: str,
+    trials: int = 250,
+    seed: int = 7,
+    previous_run: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if not 0 <= seed <= 2_147_483_647:
         raise ValueError("Seed must be between 0 and 2,147,483,647.")
     created_at = datetime.now(timezone.utc)
     intake = intake_agent(request_text)
     methods_review = methods_reviewer_agent(intake, trials)
-    protocol = experimental_designer_agent(intake, methods_review, trials, seed)
-    reviewer = plan_reviewer_agent(intake, methods_review, protocol)
+    suggestion = next_step_proposer_agent(previous_run) if previous_run else None
+    protocol = experimental_designer_agent(intake, methods_review, trials, seed, suggestion)
+    reviewer = plan_reviewer_agent(intake, methods_review, protocol, suggestion)
+    lineage = {
+        "campaign_id": (
+            previous_run.get("campaign_id")
+            or f"campaign-{previous_run['run_id']}"
+            if previous_run
+            else "campaign-" + uuid.uuid4().hex[:12]
+        ),
+        "iteration": int(previous_run.get("iteration", 1)) + 1 if previous_run else 1,
+        "parent_run_id": previous_run["run_id"] if previous_run else None,
+    }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "plan_id": "plan-" + created_at.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8],
         "created_at": created_at.isoformat(),
         "request_text": request_text,
@@ -144,14 +217,17 @@ def create_plan(request_text: str, trials: int = 250, seed: int = 7) -> dict[str
         "methods_review": methods_review,
         "protocol": protocol["protocol"],
         "plan_review": reviewer,
+        "previous_run": previous_run,
+        "next_step_suggestion": suggestion,
+        "lineage": lineage,
         "approval_required": True,
         "approval_status": "not_approved",
         "scope_note": "This synthetic workflow demo does not test a real-world scientific hypothesis.",
     }
 
 
-def validate_plan(plan: dict[str, Any]) -> None:
-    """Recompute all rule-based reviews so edited plans cannot bypass the gate."""
+def _validate_legacy_plan(plan: dict[str, Any]) -> None:
+    """Continue to accept already-approved draft plans from schema version 1."""
     required = {
         "schema_version",
         "plan_id",
@@ -187,8 +263,36 @@ def validate_plan(plan: dict[str, Any]) -> None:
 
     intake = intake_agent(plan["request_text"])
     methods_review = methods_reviewer_agent(intake, trials)
-    designed_protocol = experimental_designer_agent(intake, methods_review, trials, seed)["protocol"]
-    plan_review = plan_reviewer_agent(intake, methods_review, {"protocol": designed_protocol})
+    designed_protocol = {
+        "experiment_id": SUPPORTED_EXPERIMENT,
+        "objective": "f(x, y) = (x - 2.5)^2 + (y + 1.5)^2",
+        "known_optimum": {"x": 2.5, "y": -1.5, "value": 0.0},
+        "method": "Uniform random search over x and y in [-5, 5].",
+        "trials": trials,
+        "seed": seed,
+        "metrics": ["best_objective", "best_x", "best_y", "evaluations", "runtime_seconds"],
+        "expected_outputs": ["results.csv", "manifest.json", "report.md", "plan.json"],
+        "resource_limits": {"max_evaluations": MAX_TRIALS, "network_access": False},
+        "request_hypothesis": intake["hypothesis"],
+        "request_method": intake["proposed_method"],
+        "methods_review_status": methods_review["status"],
+    }
+    legacy_checks = {
+        "hypothesis_present": bool(intake["hypothesis"].strip()),
+        "supported_experiment": designed_protocol["experiment_id"] == SUPPORTED_EXPERIMENT
+        and intake["experiment_id"] == SUPPORTED_EXPERIMENT,
+        "method_compatible": methods_review["checks"]["supported_method"],
+        "budget_bounded": 1 <= trials <= MAX_TRIALS,
+        "approval_required": True,
+    }
+    legacy_eligible = all(legacy_checks.values()) and methods_review["status"] == "eligible"
+    plan_review = {
+        "agent": "plan_reviewer",
+        "status": "eligible" if legacy_eligible else "needs_revision",
+        "eligible_for_approval": legacy_eligible,
+        "checks": legacy_checks,
+        "findings": [] if legacy_eligible else ["Resolve the failed checks before approval."],
+    }
     if plan.get("intake") != intake:
         raise ValueError("Plan intake no longer matches its request text. Generate a new plan.")
     if plan.get("methods_review") != methods_review:
@@ -203,13 +307,112 @@ def validate_plan(plan: dict[str, Any]) -> None:
         raise ValueError("Plan scope note is invalid. Generate a new plan.")
 
 
+def validate_plan(plan: dict[str, Any]) -> None:
+    """Recompute all reviews and follow-up suggestions so edits cannot bypass approval."""
+    if plan.get("schema_version") == 1:
+        _validate_legacy_plan(plan)
+        return
+    required = {
+        "schema_version", "plan_id", "created_at", "request_text", "intake", "methods_review",
+        "protocol", "plan_review", "previous_run", "next_step_suggestion", "lineage",
+        "approval_required", "approval_status", "scope_note",
+    }
+    if not required.issubset(plan) or plan.get("schema_version") != 2:
+        raise ValueError("Plan is missing required fields or uses an unsupported schema version.")
+    if not re.fullmatch(r"plan-\d{8}T\d{6}Z-[0-9a-f]{8}", str(plan.get("plan_id", ""))):
+        raise ValueError("Plan identifier is malformed.")
+    try:
+        datetime.fromisoformat(str(plan["created_at"]))
+    except ValueError as error:
+        raise ValueError("Plan creation time is malformed.") from error
+    if not isinstance(plan.get("request_text"), str):
+        raise ValueError("Plan request_text must be a string.")
+    protocol = plan.get("protocol")
+    if not isinstance(protocol, dict):
+        raise ValueError("Plan protocol must be an object.")
+    trials, seed = protocol.get("trials"), protocol.get("seed")
+    if not isinstance(trials, int) or isinstance(trials, bool):
+        raise ValueError("Plan trial count must be an integer.")
+    if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed <= 2_147_483_647:
+        raise ValueError("Plan seed must be an integer between 0 and 2,147,483,647.")
+
+    previous_run = plan.get("previous_run")
+    if previous_run is not None:
+        if not isinstance(previous_run, dict) or previous_run.get("status") != "FINISHED":
+            raise ValueError("Follow-up plans require a completed previous run.")
+        if previous_run.get("experiment_id") != SUPPORTED_EXPERIMENT:
+            raise ValueError("Follow-up plans require a previous run from the supported toy experiment.")
+        if not re.fullmatch(r"[0-9a-f]{32}", str(previous_run.get("run_id", ""))):
+            raise ValueError("Previous run ID is malformed.")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(previous_run.get("manifest_sha256", ""))):
+            raise ValueError("Previous run manifest digest is malformed.")
+        prior_iteration = previous_run.get("iteration", 1)
+        if not isinstance(prior_iteration, int) or isinstance(prior_iteration, bool) or prior_iteration < 1:
+            raise ValueError("Previous run iteration is malformed.")
+        metrics = previous_run.get("metrics")
+        if not isinstance(metrics, dict):
+            raise ValueError("Previous run metrics are malformed.")
+        for key in ("best_objective", "best_x", "best_y"):
+            value = metrics.get(key)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not isfinite(value):
+                raise ValueError("Previous run is missing finite best-point metrics.")
+        if not isinstance(previous_run.get("parameters"), dict):
+            raise ValueError("Previous run parameters are malformed.")
+        if previous_run.get("campaign_id") is not None and not isinstance(previous_run.get("campaign_id"), str):
+            raise ValueError("Previous run campaign ID is malformed.")
+    intake = intake_agent(plan["request_text"])
+    methods_review = methods_reviewer_agent(intake, trials)
+    suggestion = next_step_proposer_agent(previous_run) if previous_run else None
+    designed_protocol = experimental_designer_agent(
+        intake, methods_review, trials, seed, suggestion
+    )["protocol"]
+    plan_review = plan_reviewer_agent(intake, methods_review, {"protocol": designed_protocol}, suggestion)
+    lineage = plan.get("lineage")
+    expected_campaign_id = (
+        previous_run.get("campaign_id") or f"campaign-{previous_run['run_id']}"
+        if previous_run
+        else None
+    )
+    expected_lineage = {
+        "campaign_id": expected_campaign_id or (lineage.get("campaign_id") if isinstance(lineage, dict) else None),
+        "iteration": int(previous_run.get("iteration", 1)) + 1 if previous_run else 1,
+        "parent_run_id": previous_run["run_id"] if previous_run else None,
+    }
+    if not isinstance(lineage, dict) or not isinstance(lineage.get("campaign_id"), str):
+        raise ValueError("Plan lineage is malformed.")
+    if previous_run is None and not re.fullmatch(r"campaign-[0-9a-f]{12}", lineage["campaign_id"]):
+        raise ValueError("Initial campaign ID is malformed.")
+    if plan.get("intake") != intake or plan.get("methods_review") != methods_review:
+        raise ValueError("Plan intake or methods review is inconsistent. Generate a new plan.")
+    if protocol != designed_protocol:
+        raise ValueError("Plan protocol is inconsistent with the supported experiment. Generate a new plan.")
+    if plan.get("next_step_suggestion") != suggestion or plan.get("plan_review") != plan_review:
+        raise ValueError("Plan suggestion or review is inconsistent. Generate a new plan.")
+    if lineage != expected_lineage:
+        raise ValueError("Plan lineage is inconsistent with its previous run.")
+    if plan.get("approval_required") is not True or plan.get("approval_status") != "not_approved":
+        raise ValueError("Plan approval state is invalid. Generate a new plan.")
+    if plan.get("scope_note") != "This synthetic workflow demo does not test a real-world scientific hypothesis.":
+        raise ValueError("Plan scope note is invalid. Generate a new plan.")
+
+
 def results_analyst_agent(metrics: dict[str, float], plan: dict[str, Any]) -> str:
     protocol = plan["protocol"]
+    lineage = plan.get("lineage", {})
+    prior = plan.get("previous_run")
+    followup_note = (
+        f"This is iteration {lineage.get('iteration', 1)} of campaign "
+        f"{lineage.get('campaign_id', 'untracked')}; it follows run {prior['run_id']}. "
+        f"The approved next-step suggestion searched within {protocol.get('search_bounds')}.\n\n"
+        if prior
+        else "This is the initial run in its campaign.\n\n"
+    )
     return (
         "## Observations\n\n"
         f"Uniform random search evaluated {int(metrics['evaluations'])} candidates with seed "
-        f"{int(protocol['seed'])}. The best observed objective was "
+        f"{int(protocol['seed'])} within bounds {protocol.get('search_bounds')}. The best observed objective was "
         f"{metrics['best_objective']:.8g} at (x={metrics['best_x']:.6g}, y={metrics['best_y']:.6g}).\n\n"
+        f"{followup_note}"
         "## Interpretation and limits\n\n"
         "The known minimum of this synthetic objective is 0 at (2.5, -1.5). The observed result "
         "describes only this bounded toy search. It does not validate a scientific hypothesis in "

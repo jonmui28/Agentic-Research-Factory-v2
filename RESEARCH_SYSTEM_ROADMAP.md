@@ -54,6 +54,7 @@ Keep agents focused and have them pass structured outputs to the next stage. A c
 - **Plan reviewer** — checks the design against project rules and verifies that the plan is sufficiently complete to present for approval.
 - **Local execution agent** — invokes the fixed runner only for an approved specification; does not invent or run shell commands.
 - **Results analyst** — summarizes observed results, uncertainty, deviations, and limitations without overstating conclusions.
+- **Next-step proposer** — reads prior run summaries and proposes one bounded follow-up with a rationale and measurable purpose. Start with deterministic rules, then substitute a model-backed proposer only after the loop is reliable.
 - **Record keeper** — writes the run manifest and report, and checks that local outputs and MLflow records refer to the same run ID.
 
 These roles can initially be implemented as prompt/configuration files plus ordinary Python modules. They do not all need to be separate long-running agents in the first prototype.
@@ -140,7 +141,16 @@ Store reusable experiment code, schemas, and documentation in Git. Store per-run
 
 **Deliverable:** a reviewable local prototype with repeatable checks and clear failure states.
 
-### 7. Connect GitHub updates
+### 7. Add the repeated local experiment loop
+
+- Let a completed run seed a new draft plan with its metrics, parameters, run ID, and manifest hash.
+- Have the proposer return one structured follow-up suggestion; validate it against the trusted experiment schema and resource limits.
+- Require a fresh explicit approval for every follow-up plan, and link each resulting run to its parent in local artifacts and MLflow.
+- Begin with a deterministic proposer so the workflow is reproducible; add a model-backed proposer after comparing its suggestions against fixed baselines.
+
+**Deliverable:** several local run cycles where each approved follow-up demonstrably depends on the previous result and preserves complete lineage.
+
+### 8. Connect GitHub updates
 
 - Use the repository’s configured Git remote and an authenticated GitHub mechanism available in the development environment.
 - Keep the default update path reviewable: create a branch or commit containing code, documentation, and deliberately selected small fixtures; inspect the diff; then push or open a pull request.
@@ -149,7 +159,7 @@ Store reusable experiment code, schemas, and documentation in Git. Store per-run
 
 **Deliverable:** a traceable GitHub change that identifies the software version and associated experiment records.
 
-### 8. Add external-machine execution only after the local workflow is stable
+### 9. Add external-machine execution only after the local workflow is stable
 
 - Introduce a separate remote-execution adapter while keeping the experiment specification and approval gate unchanged.
 - Use SSH keys or a managed identity, host allowlists, least-privilege accounts, timeouts, and explicit remote working directories; never place secrets in agent instructions or experiment files.

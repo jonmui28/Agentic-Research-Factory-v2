@@ -13,10 +13,20 @@ def objective(x: float, y: float) -> float:
     return (x - 2.5) ** 2 + (y + 1.5) ** 2
 
 
-def run(trials: int, seed: int, output_dir: Path) -> dict[str, float]:
+def run(
+    trials: int,
+    seed: int,
+    output_dir: Path,
+    search_bounds: dict[str, list[float]] | None = None,
+) -> dict[str, float]:
     if not 1 <= trials <= 2_000:
         raise ValueError("The toy experiment accepts between 1 and 2,000 evaluations.")
     output_dir.mkdir(parents=True, exist_ok=True)
+    bounds = search_bounds or {"x": [-5.0, 5.0], "y": [-5.0, 5.0]}
+    for axis in ("x", "y"):
+        low, high = bounds[axis]
+        if not -5.0 <= low < high <= 5.0:
+            raise ValueError(f"Search bounds for {axis} must be ordered within [-5, 5].")
     generator = random.Random(seed)
     best: tuple[float, float, float] | None = None
     started = time.perf_counter()
@@ -25,8 +35,8 @@ def run(trials: int, seed: int, output_dir: Path) -> dict[str, float]:
         writer = csv.DictWriter(file, fieldnames=["evaluation", "x", "y", "objective"])
         writer.writeheader()
         for evaluation in range(1, trials + 1):
-            x = generator.uniform(-5.0, 5.0)
-            y = generator.uniform(-5.0, 5.0)
+            x = generator.uniform(*bounds["x"])
+            y = generator.uniform(*bounds["y"])
             value = objective(x, y)
             writer.writerow(
                 {

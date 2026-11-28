@@ -33,6 +33,16 @@ Then run the approved plan:
 research-factory run --plan plans/<plan-id>.json
 ```
 
+To repeat the process using a completed run's result, create a follow-up plan. Replace the ID with the MLflow run ID printed after the earlier run:
+
+```powershell
+research-factory plan --request examples/toy_request.md --from-run <mlflow-run-id>
+research-factory approve --plan plans/<new-plan-id>.json
+research-factory run --plan plans/<new-plan-id>.json
+```
+
+The current deterministic next-step proposer centers the next uniform-search batch on the previous best point and halves the prior interval widths. The follow-up plan records its parent run and rationale, and requires its own approval. This checks the repeated workflow and lineage; it does not establish that the adaptive rule is a good optimizer or validate a scientific hypothesis.
+
 Each run is saved in `runs/<mlflow-run-id>/`. MLflow's local database and artifact store are created under `mlflow/`. To inspect runs in the MLflow UI:
 
 ```powershell
@@ -43,7 +53,7 @@ Open the local URL printed by MLflow, typically `http://127.0.0.1:5000`.
 
 ## Commands
 
-- `research-factory plan --request FILE [--trials N] [--seed N]` — run the local intake, methods review, design, and plan review stages. This only writes a draft plan.
+- `research-factory plan --request FILE [--trials N] [--seed N] [--from-run RUN_ID]` — run intake, design, review, and (for follow-ups) a bounded deterministic next-step proposal. This only writes a draft plan.
 - `research-factory approve --plan FILE` — show the plan and require an explicit typed confirmation. The approval is tied to the exact plan contents.
 - `research-factory run --plan FILE` — execute only an eligible plan whose approval still matches its contents.
 
@@ -55,10 +65,11 @@ Role instructions live in `agents/`. The initial local coordinator runs determin
 
 1. Intake extracts the hypothesis, proposed method, experiment identifier, and constraints.
 2. Methods review checks whether the request fits the supported demo and calls out its limits.
-3. Experimental design builds a bounded, structured specification.
-4. Plan review determines whether the draft can be approved and executed.
-5. Results analysis summarizes the observed run without making claims about a real-world hypothesis.
-6. Record keeping saves the manifest, report, result table, and MLflow artifacts.
+3. For a follow-up, the next-step proposer reads the preceding run's best point and bounds, then suggests a narrower search region.
+4. Experimental design builds a bounded, structured specification.
+5. Plan review determines whether the draft can be approved and executed.
+6. Results analysis summarizes the observed run without making claims about a real-world hypothesis.
+7. Record keeping saves the manifest, report, result table, lineage, and MLflow artifacts.
 
 These are rule-based agents for a reproducible first milestone. A model-backed agent provider is not configured in this prototype. Add one only after choosing a model/provider and supplying credentials through the environment; keep generated plans subject to the same schema, review, and approval gate.
 
@@ -66,7 +77,7 @@ These are rule-based agents for a reproducible first milestone. A model-backed a
 
 `plans/`, `runs/`, and `mlflow/` are ignored by Git so prompts, generated data, and local MLflow state are not committed by accident. Version the experiment code, role instructions, schemas, and documentation. A run manifest records the source revision when the folder is a Git checkout; otherwise it records `unversioned-workspace`.
 
-The intended upstream is [jonmui28/Agentic-Research-Factory-v2](https://github.com/jonmui28/Agentic-Research-Factory-v2). The current workspace is not initialized as a Git checkout and has no configured remote. After cloning or initializing it with that repository, review and commit code/documentation changes normally. Push only deliberately selected small fixtures; keep secrets and generated run artifacts out of Git.
+The intended upstream is [jonmui28/Agentic-Research-Factory-v2](https://github.com/jonmui28/Agentic-Research-Factory-v2), and this workspace is on the local `main` branch tracking `origin/main`. Review, commit, and push code/documentation changes deliberately. Push only selected small fixtures; keep secrets and generated run artifacts out of Git.
 
 ## Project layout
 
@@ -83,8 +94,8 @@ mlflow/                      Local tracking database and artifacts (ignored)
 ## Current limits and next steps
 
 - Only `toy-optimization` is executable. A request for another experiment is marked ineligible rather than mapped to unrelated code.
-- The agents use local deterministic rules, not an LLM. General scientific method design needs a selected model/provider and domain-specific validation.
+- The agents use local deterministic rules, not an LLM. The follow-up rule is a workflow placeholder, not a claim of scientific learning. General scientific method design needs a selected model/provider and domain-specific validation.
 - Execution is local only. There is no SSH client, remote host configuration, or remote execution path.
 - GitHub publishing is a repository workflow step, not an automatic push from an experiment run.
 
-The next useful milestone is to add a model-backed planning adapter and one trusted experiment plugin for a real, low-risk research task while keeping explicit approval and reproducibility records.
+The next useful milestone is to exercise several approved follow-up cycles locally, then add a model-backed proposer/reviewer adapter behind the same plan schema and approval gate. Keep the optimizer and metrics in trusted Python code.
