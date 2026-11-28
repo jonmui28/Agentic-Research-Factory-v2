@@ -8,6 +8,7 @@
 - **Trusted experiment plugin** (`toy_optimization`) runs the built-in objective with a fixed algorithm, bounds, seed, and maximum evaluation count.
 - **Run recorder** writes the local manifest, CSV, plan, approval, and report under `runs/<MLflow-run-id>/`.
 - **MLflow adapter** stores tracking metadata in `mlflow/tracking.db` and artifacts below `mlflow/artifacts/`.
+- **Problem repositories** are independently versioned Git submodules under `problems/`. They own problem definitions, canonical requests, and human-readable experiment histories; shared workflow and execution code stays in the factory repository.
 
 ## State transitions
 
@@ -29,6 +30,7 @@ For a local follow-up, `plan --from-run <run-id>` reads a completed run manifest
 - The local demo has no network access requirement. MLflow tracking is local; failure to initialize MLflow stops execution.
 - Plans, prompts, run outputs, the local tracking database, and artifacts are ignored by Git by default.
 - Each follow-up plan is linked to its parent run in the local manifest and MLflow tags. The parent's manifest hash is checked again before execution.
+- Problem folders are Git submodules, so a factory commit pins the exact problem-repository revision used by that checkout. Clone with `git clone --recurse-submodules` or initialize an existing checkout with `git submodule update --init --recursive`.
 
 ## Extension points
 

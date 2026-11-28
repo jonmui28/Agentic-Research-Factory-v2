@@ -79,11 +79,30 @@ These are rule-based agents for a reproducible first milestone. A model-backed a
 
 The intended upstream is [jonmui28/Agentic-Research-Factory-v2](https://github.com/jonmui28/Agentic-Research-Factory-v2), and this workspace is on the local `main` branch tracking `origin/main`. Review, commit, and push code/documentation changes deliberately. Push only selected small fixtures; keep secrets and generated run artifacts out of Git.
 
+## Problem repositories
+
+Each research problem has its own independently versioned repository, mounted under `problems/` as a Git submodule. The factory repository holds shared orchestration, agent roles, approval handling, and common tracking; a problem repository holds that problem's definition, request, and experiment history. P0 is the first problem repository and contains the toy quadratic workflow benchmark. Its trusted runner currently remains in the shared factory code.
+
+Clone the factory together with its problem repositories:
+
+```powershell
+git clone --recurse-submodules https://github.com/jonmui28/Agentic-Research-Factory-v2.git
+```
+
+If the factory checkout already exists but the problem folders are empty, initialize them with:
+
+```powershell
+git submodule update --init --recursive
+```
+
+Add future problems as new repositories and submodules (for example, `problems/P1`), rather than creating a repository for every iteration. Each problem repo's history then captures changes to its definition and documented methodology over time.
+
 ## Project layout
 
 ```text
 agents/                      Role instructions
 examples/toy_request.md      Sample request for the supported demo
+problems/P0/                 P0 problem repo (Git submodule): definition, request, history
 src/research_factory/        CLI, agent pipeline, approval gate, runner, tracking
 RESEARCH_SYSTEM_ROADMAP.md   Longer-term implementation sequence
 plans/                       Local draft plans (ignored)
