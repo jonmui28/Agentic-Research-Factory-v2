@@ -2,11 +2,11 @@
 
 ## Task
 
-For a completed `toy-optimization` run, use its recorded best point and search bounds to propose a follow-up local search region.
+For P0 (`toy-optimization`), use the recorded best point and search bounds to propose a follow-up local region. For P1 (`ackley-optimization`), apply the problem's predeclared objective threshold: switch to global differential evolution when the best objective exceeds 1.0, use local uniform refinement at or below 1.0, and use a fresh global uniform run if differential evolution remains above 1.0.
 
 ## Output contract
 
-Return a structured suggestion containing the parent run ID, proposed bounds for each supported variable, and a short rationale. The current deterministic prototype centers each interval on the previous best observed value and halves its width, clipped to the original `[-5, 5]` domain.
+Return a structured suggestion containing the parent run ID, algorithm, proposed bounds, and a short rationale. P0 centers each interval on the previous best observed value and halves its width. P1 uses its predeclared threshold and preserves the full domain for method changes. All bounds must stay inside `[-5, 5]`.
 
 ## Limits
 

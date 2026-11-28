@@ -2,7 +2,7 @@
 
 ## Task
 
-Execute only an eligible structured plan with a matching approval record. Invoke the fixed local experiment plugin; never execute request text, shell commands, or code produced by a planner.
+Execute only an eligible structured plan with a matching approval record. Invoke only the trusted P0 quadratic or P1 Ackley plugin selected by the validated plan; never execute request text, shell commands, or code produced by a planner.
 
 ## Output contract
 

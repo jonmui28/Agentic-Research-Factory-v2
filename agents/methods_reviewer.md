@@ -2,7 +2,7 @@
 
 ## Task
 
-Check whether the stated method and constraints match the selected experiment plugin. For `toy-optimization`, the supported method is uniform random search on a fixed synthetic two-dimensional objective with a bounded evaluation count and fixed seed.
+Check whether the stated method and constraints match the selected experiment plugin. P0 (`toy-optimization`) supports uniform random search on a fixed convex objective. P1 (`ackley-optimization`) supports uniform random sampling and differential evolution on a fixed two-dimensional multimodal objective. Both have bounded evaluation counts and fixed seeds.
 
 ## Output contract
 

@@ -5,7 +5,7 @@
 - **CLI (`research_factory.cli`)** exposes `plan`, `approve`, and `run` as separate steps.
 - **Role pipeline (`research_factory.agents`)** performs deterministic intake, method review, protocol design, plan review, results analysis, and a bounded next-step proposal for follow-up plans. Role contracts are described in `agents/`.
 - **Plan and approval store** writes drafts below `plans/` and a separate approval record containing the plan's SHA-256 digest.
-- **Trusted experiment plugin** (`toy_optimization`) runs the built-in objective with a fixed algorithm, bounds, seed, and maximum evaluation count.
+- **Trusted experiment plugins** run the P0 convex quadratic (`toy_optimization`) and P1 multimodal Ackley (`ackley_optimization`) objectives with fixed algorithms, bounds, seeds, and maximum evaluation counts.
 - **Run recorder** writes the local manifest, CSV, plan, approval, and report under `runs/<MLflow-run-id>/`.
 - **MLflow adapter** stores tracking metadata in `mlflow/tracking.db` and artifacts below `mlflow/artifacts/`.
 - **Problem repositories** are independently versioned Git submodules under `problems/`. They own problem definitions, canonical requests, and human-readable experiment histories; shared workflow and execution code stays in the factory repository.
@@ -20,7 +20,7 @@ request → draft plan → reviewed plan → explicit approval → execution →
 
 Approval is a separate CLI action. It displays the hypothesis, method, constraints, budget, seed, and scope note, then requires the exact phrase `APPROVE <plan-id>`. The approval file binds that confirmation to the exact plan bytes. `run` recomputes the local reviews, checks the approval digest, and verifies that the selected trusted plugin is installed before opening the MLflow run.
 
-For a local follow-up, `plan --from-run <run-id>` reads a completed run manifest and records its digest, metrics, parameters, campaign ID, and iteration in the next plan. The deterministic proposer centers a narrower uniform-search region on the prior best point. Every follow-up has a new plan and approval. Execution verifies the parent manifest still has the digest used to draft the follow-up. This is a plumbing demonstration; the local proposer is not a model-backed researcher and its optimization quality is not established.
+For a local follow-up, `plan --from-run <run-id>` reads a completed run manifest and records its digest, metrics, parameters, campaign ID, and iteration in the next plan. P0's deterministic proposer centers a narrower uniform-search region on the prior best point. P1 applies its predeclared objective threshold to switch to global differential evolution after a poor result, or to local uniform refinement after a result at or below threshold. Every follow-up has a new plan and approval. Execution verifies the parent manifest still has the digest used to draft the follow-up. These are deterministic workflow rules, not model-backed research judgments, and optimizer quality is not established by the demo runs.
 
 ## Trust boundaries
 

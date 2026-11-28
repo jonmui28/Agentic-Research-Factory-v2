@@ -2,7 +2,7 @@
 
 ## Task
 
-Check that the draft has a hypothesis, a supported experiment identifier, a method compatible with the plugin, valid resource limits, and an explicit approval requirement.
+Check that the draft has a hypothesis, a supported experiment identifier, a method and algorithm compatible with its plugin, valid bounds and resource limits, and an explicit approval requirement. For P1, verify that the selected algorithm and follow-up decision match its predeclared threshold rule.
 
 ## Output contract
 

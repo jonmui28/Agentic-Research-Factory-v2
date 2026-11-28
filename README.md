@@ -102,7 +102,8 @@ Add future problems as new repositories and submodules (for example, `problems/P
 ```text
 agents/                      Role instructions
 examples/toy_request.md      Sample request for the supported demo
-problems/P0/                 P0 problem repo (Git submodule): definition, request, history
+problems/P0/                 P0 problem repo (Git submodule): convex toy workflow benchmark
+problems/P1/                 P1 problem repo (Git submodule): adaptive Ackley benchmark
 src/research_factory/        CLI, agent pipeline, approval gate, runner, tracking
 RESEARCH_SYSTEM_ROADMAP.md   Longer-term implementation sequence
 plans/                       Local draft plans (ignored)
@@ -112,7 +113,8 @@ mlflow/                      Local tracking database and artifacts (ignored)
 
 ## Current limits and next steps
 
-- Only `toy-optimization` is executable. A request for another experiment is marked ineligible rather than mapped to unrelated code.
+- `toy-optimization` and `ackley-optimization` are the only executable experiments. Other requests are marked ineligible rather than mapped to unrelated code.
+- P1 applies a predeclared deterministic threshold rule to choose a global differential-evolution follow-up or a narrower uniform-random refinement. This is a workflow benchmark, not a model-backed scientific judgment.
 - The agents use local deterministic rules, not an LLM. The follow-up rule is a workflow placeholder, not a claim of scientific learning. General scientific method design needs a selected model/provider and domain-specific validation.
 - Execution is local only. There is no SSH client, remote host configuration, or remote execution path.
 - GitHub publishing is a repository workflow step, not an automatic push from an experiment run.

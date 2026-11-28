@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .agents import create_plan, validate_plan
+from .agents import create_plan, is_supported_experiment, validate_plan
 from .approval import sha256_file, write_approval
 from .runner import run_approved_plan
 
@@ -62,8 +62,8 @@ def _previous_run_context(run_id: str) -> dict[str, Any]:
         raise ValueError("The local run manifest is missing metrics or parameters.")
     if manifest.get("status") != "FINISHED":
         raise ValueError("Only a successfully completed run can seed a follow-up plan.")
-    if manifest.get("experiment_id") != "toy-optimization":
-        raise ValueError("Only the local toy-optimization experiment supports follow-up plans.")
+    if not is_supported_experiment(manifest.get("experiment_id")):
+        raise ValueError("This experiment does not support follow-up plans in the local prototype.")
     return {
         "run_id": run_id,
         "manifest_sha256": sha256_file(manifest_path),
@@ -85,6 +85,10 @@ def _approve_command(args: argparse.Namespace) -> int:
     print(f"Experiment: {plan['protocol']['experiment_id']}")
     print(f"Hypothesis: {plan['intake']['hypothesis']}")
     print(f"Method: {plan['protocol']['method']}")
+    if plan["protocol"].get("algorithm"):
+        print(f"Algorithm: {plan['protocol']['algorithm']}")
+    if plan["protocol"].get("adaptation_threshold") is not None:
+        print(f"Follow-up threshold: {plan['protocol']['adaptation_threshold']}")
     print(f"Request method: {plan['intake']['proposed_method']}")
     print(f"Constraints: {plan['intake']['constraints'] or '(none specified)'}")
     print(f"Evaluations: {plan['protocol']['trials']} | Seed: {plan['protocol']['seed']}")

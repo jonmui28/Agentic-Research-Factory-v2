@@ -10,8 +10,25 @@ from typing import Any
 
 
 SUPPORTED_EXPERIMENT = "toy-optimization"
+ACKLEY_EXPERIMENT = "ackley-optimization"
 MAX_TRIALS = 2_000
 GLOBAL_BOUNDS = {"x": [-5.0, 5.0], "y": [-5.0, 5.0]}
+EXPERIMENTS = {
+    SUPPORTED_EXPERIMENT: {
+        "objective": "f(x, y) = (x - 2.5)^2 + (y + 1.5)^2",
+        "known_optimum": {"x": 2.5, "y": -1.5, "value": 0.0},
+        "initial_algorithm": "uniform_random",
+    },
+    ACKLEY_EXPERIMENT: {
+        "objective": "Ackley(x, y), global minimum 0 at (0, 0)",
+        "known_optimum": {"x": 0.0, "y": 0.0, "value": 0.0},
+        "initial_algorithm": "uniform_random",
+    },
+}
+
+
+def is_supported_experiment(experiment_id: str | None) -> bool:
+    return experiment_id in EXPERIMENTS
 
 
 def _sections(markdown: str) -> dict[str, str]:
@@ -56,12 +73,16 @@ def intake_agent(request_text: str) -> dict[str, Any]:
 
 def methods_reviewer_agent(intake: dict[str, Any], trials: int) -> dict[str, Any]:
     issues: list[str] = []
-    if intake["experiment_id"] != SUPPORTED_EXPERIMENT:
-        issues.append(f"Only the {SUPPORTED_EXPERIMENT!r} plugin is executable in this prototype.")
+    if not is_supported_experiment(intake["experiment_id"]):
+        issues.append("The requested experiment has no trusted local plugin in this prototype.")
     method = intake["proposed_method"].lower()
+    supported_phrases = (
+        ("random search", "uniform random", "uniform sampling", "randomly sample", "differential evolution")
+        if intake["experiment_id"] == ACKLEY_EXPERIMENT
+        else ("random search", "uniform random", "uniform sampling", "randomly sample")
+    )
     supported_method = any(
-        phrase in method
-        for phrase in ("random search", "uniform random", "uniform sampling", "randomly sample")
+        phrase in method for phrase in supported_phrases
     )
     if not supported_method:
         issues.append("The supported plugin requires a uniform random-search method.")
@@ -77,7 +98,7 @@ def methods_reviewer_agent(intake: dict[str, Any], trials: int) -> dict[str, Any
             "This run validates the workflow and does not test a real-world scientific hypothesis.",
         ],
         "checks": {
-            "supported_experiment": intake["experiment_id"] == SUPPORTED_EXPERIMENT,
+            "supported_experiment": is_supported_experiment(intake["experiment_id"]),
             "supported_method": supported_method,
             "evaluation_budget": 1 <= trials <= MAX_TRIALS,
             "required_request_fields": not intake["missing_fields"],
@@ -89,6 +110,71 @@ def next_step_proposer_agent(previous_run: dict[str, Any]) -> dict[str, Any]:
     """Suggest a bounded local refinement from the preceding toy run."""
     metrics = previous_run.get("metrics", {})
     parameters = previous_run.get("parameters", {})
+    if previous_run.get("experiment_id") == ACKLEY_EXPERIMENT:
+        try:
+            best_objective = float(metrics["best_objective"])
+            center = {axis: float(metrics[f"best_{axis}"]) for axis in GLOBAL_BOUNDS}
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("Previous Ackley run is missing valid best-point metrics.") from error
+        if not isfinite(best_objective):
+            raise ValueError("Previous Ackley run has a non-finite objective metric.")
+
+        previous_algorithm = parameters.get("algorithm", "uniform_random")
+        if best_objective > 1.0:
+            if previous_algorithm != "differential_evolution":
+                algorithm = "differential_evolution"
+                rationale = (
+                    f"The previous best Ackley objective ({best_objective:.6g}) exceeds the "
+                    "predeclared 1.0 threshold. Keep the full domain and switch from pointwise "
+                    "uniform sampling to population-based differential evolution to test whether "
+                    "guided population updates improve search on the multimodal landscape."
+                )
+            else:
+                algorithm = "uniform_random"
+                rationale = (
+                    f"Differential evolution still produced a best objective of {best_objective:.6g}, "
+                    "above the predeclared 1.0 threshold. Use a fresh global uniform sample as a "
+                    "method-change check instead of repeatedly applying the same optimizer."
+                )
+            bounds = {axis: list(interval) for axis, interval in GLOBAL_BOUNDS.items()}
+        else:
+            algorithm = "uniform_random"
+            prior_bounds = parameters.get("search_bounds", GLOBAL_BOUNDS)
+            bounds = {}
+            for axis, (global_low, global_high) in GLOBAL_BOUNDS.items():
+                try:
+                    low, high = (float(value) for value in prior_bounds[axis])
+                except (KeyError, TypeError, ValueError) as error:
+                    raise ValueError("Previous Ackley run has malformed search bounds.") from error
+                if not global_low <= low < high <= global_high:
+                    raise ValueError("Previous Ackley search bounds are outside the supported domain.")
+                radius = max((high - low) / 4.0, 0.05)
+                bounds[axis] = [
+                    round(max(global_low, center[axis] - radius), 12),
+                    round(min(global_high, center[axis] + radius), 12),
+                ]
+            rationale = (
+                f"The previous best Ackley objective ({best_objective:.6g}) met the "
+                "predeclared 1.0 threshold. Refine locally around the best observed point with "
+                "uniform sampling to test whether the candidate basin can be improved."
+            )
+
+        method = (
+            "Differential evolution across the full bounded domain."
+            if algorithm == "differential_evolution"
+            else "Uniform random search within the proposed bounds."
+        )
+        return {
+            "agent": "next_step_proposer",
+            "status": "complete",
+            "strategy": "ackley_result_threshold_adaptation",
+            "algorithm": algorithm,
+            "method": method,
+            "search_bounds": bounds,
+            "rationale": rationale,
+            "based_on_run_id": previous_run["run_id"],
+        }
+
     try:
         center = {axis: float(metrics[f"best_{axis}"]) for axis in GLOBAL_BOUNDS}
     except (KeyError, TypeError, ValueError) as error:
@@ -128,6 +214,40 @@ def experimental_designer_agent(
     intake: dict[str, Any], methods_review: dict[str, Any], trials: int, seed: int,
     suggestion: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if intake["experiment_id"] == ACKLEY_EXPERIMENT:
+        definition = EXPERIMENTS[ACKLEY_EXPERIMENT]
+        algorithm = suggestion["algorithm"] if suggestion else definition["initial_algorithm"]
+        search_bounds = suggestion["search_bounds"] if suggestion else GLOBAL_BOUNDS
+        method = (
+            suggestion["method"]
+            if suggestion
+            else "Uniform random search over the full Ackley domain [-5, 5] for x and y."
+        )
+        return {
+            "agent": "experimental_designer",
+            "status": "complete",
+            "protocol": {
+                "experiment_id": ACKLEY_EXPERIMENT,
+                "objective": definition["objective"],
+                "known_optimum": definition["known_optimum"],
+                "algorithm": algorithm,
+                "method": method,
+                "search_bounds": search_bounds,
+                "trials": trials,
+                "seed": seed,
+                "adaptation_threshold": 1.0,
+                "metrics": [
+                    "best_objective", "best_x", "best_y", "distance_to_optimum",
+                    "evaluations", "runtime_seconds",
+                ],
+                "expected_outputs": ["results.csv", "manifest.json", "report.md", "plan.json"],
+                "resource_limits": {"max_evaluations": MAX_TRIALS, "network_access": False},
+                "request_hypothesis": intake["hypothesis"],
+                "request_method": intake["proposed_method"],
+                "methods_review_status": methods_review["status"],
+            },
+        }
+
     search_bounds = suggestion["search_bounds"] if suggestion else GLOBAL_BOUNDS
     method = (
         "Uniform random search inside bounds proposed from the previous best point."
@@ -159,10 +279,11 @@ def plan_reviewer_agent(
     intake: dict[str, Any], methods_review: dict[str, Any], protocol: dict[str, Any],
     suggestion: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    experiment_id = protocol["protocol"]["experiment_id"]
     checks = {
         "hypothesis_present": bool(intake["hypothesis"].strip()),
-        "supported_experiment": protocol["protocol"]["experiment_id"] == SUPPORTED_EXPERIMENT
-        and intake["experiment_id"] == SUPPORTED_EXPERIMENT,
+        "supported_experiment": is_supported_experiment(experiment_id)
+        and intake["experiment_id"] == experiment_id,
         "method_compatible": methods_review["checks"]["supported_method"],
         "budget_bounded": 1 <= protocol["protocol"]["trials"] <= MAX_TRIALS,
         "search_bounds_bounded": all(
@@ -174,6 +295,15 @@ def plan_reviewer_agent(
         "followup_has_previous_run": suggestion is None or bool(suggestion.get("based_on_run_id")),
         "approval_required": True,
     }
+    if experiment_id == ACKLEY_EXPERIMENT:
+        checks["supported_algorithm"] = protocol["protocol"].get("algorithm") in {
+            "uniform_random", "differential_evolution"
+        }
+        checks["algorithm_budget_valid"] = (
+            protocol["protocol"].get("algorithm") != "differential_evolution"
+            or protocol["protocol"]["trials"] >= 4
+        )
+        checks["adaptation_threshold_fixed"] = protocol["protocol"].get("adaptation_threshold") == 1.0
     eligible = all(checks.values()) and methods_review["status"] == "eligible"
     return {
         "agent": "plan_reviewer",
@@ -340,8 +470,12 @@ def validate_plan(plan: dict[str, Any]) -> None:
     if previous_run is not None:
         if not isinstance(previous_run, dict) or previous_run.get("status") != "FINISHED":
             raise ValueError("Follow-up plans require a completed previous run.")
-        if previous_run.get("experiment_id") != SUPPORTED_EXPERIMENT:
-            raise ValueError("Follow-up plans require a previous run from the supported toy experiment.")
+        request_experiment = intake_agent(plan["request_text"])["experiment_id"]
+        if (
+            not is_supported_experiment(previous_run.get("experiment_id"))
+            or previous_run.get("experiment_id") != request_experiment
+        ):
+            raise ValueError("Follow-up plans require a previous run from the same supported experiment.")
         if not re.fullmatch(r"[0-9a-f]{32}", str(previous_run.get("run_id", ""))):
             raise ValueError("Previous run ID is malformed.")
         if not re.fullmatch(r"[0-9a-f]{64}", str(previous_run.get("manifest_sha256", ""))):
@@ -398,6 +532,28 @@ def validate_plan(plan: dict[str, Any]) -> None:
 
 def results_analyst_agent(metrics: dict[str, float], plan: dict[str, Any]) -> str:
     protocol = plan["protocol"]
+    if protocol.get("experiment_id") == ACKLEY_EXPERIMENT:
+        algorithm = protocol.get("algorithm", "uniform_random")
+        threshold = float(protocol.get("adaptation_threshold", 1.0))
+        outcome = (
+            "The predeclared threshold was met; the follow-up rule will draft a local uniform refinement."
+            if metrics["best_objective"] <= threshold
+            else "The predeclared threshold was not met; the follow-up rule will change the method while keeping the search global."
+        )
+        return (
+            "## Observations\n\n"
+            f"The Ackley benchmark used {algorithm} for {int(metrics['evaluations'])} evaluations "
+            f"with seed {int(protocol['seed'])} inside {protocol['search_bounds']}. The best "
+            f"objective was {metrics['best_objective']:.8g} at "
+            f"(x={metrics['best_x']:.6g}, y={metrics['best_y']:.6g}), at distance "
+            f"{metrics['distance_to_optimum']:.6g} from the known optimum (0, 0).\n\n"
+            "## Interpretation and next-step rule\n\n"
+            f"{outcome} This is a predeclared deterministic decision rule, not a model-backed "
+            "scientific judgment. The objective is a synthetic multimodal benchmark; its results "
+            "do not validate a physical or chemical hypothesis. Compare runs and seeds before "
+            "claiming that one search method is generally better.\n"
+        )
+
     lineage = plan.get("lineage", {})
     prior = plan.get("previous_run")
     followup_note = (

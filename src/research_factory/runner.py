@@ -8,8 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .agents import results_analyst_agent
+from .agents import ACKLEY_EXPERIMENT, is_supported_experiment, results_analyst_agent
 from .approval import load_valid_approval, sha256_file
+from .experiments.ackley_optimization import run as run_ackley_optimization
 from .experiments.toy_optimization import run as run_toy_optimization
 from .tracking import mlflow_run
 
@@ -34,7 +35,8 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
         raise ValueError("This plan is not eligible for approval or execution.")
     approval = load_valid_approval(plan_path, plan)
     protocol = plan["protocol"]
-    if protocol.get("experiment_id") != "toy-optimization":
+    experiment_id = protocol.get("experiment_id")
+    if not is_supported_experiment(experiment_id):
         raise ValueError("No trusted runner is installed for this experiment identifier.")
     previous_run = plan.get("previous_run")
     if previous_run:
@@ -66,13 +68,31 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
         (run_dir / "approval.json").write_text(
             json.dumps(approval, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
+        run_parameters: dict[str, Any] = {
+            "trials": int(protocol["trials"]),
+            "seed": int(protocol["seed"]),
+            "search_bounds": protocol.get(
+                "search_bounds", {"x": [-5.0, 5.0], "y": [-5.0, 5.0]}
+            ),
+        }
+        if experiment_id == ACKLEY_EXPERIMENT:
+            run_parameters["algorithm"] = str(protocol["algorithm"])
         try:
-            metrics = run_toy_optimization(
-                trials=int(protocol["trials"]),
-                seed=int(protocol["seed"]),
-                output_dir=run_dir,
-                search_bounds=protocol.get("search_bounds"),
-            )
+            if experiment_id == ACKLEY_EXPERIMENT:
+                metrics = run_ackley_optimization(
+                    trials=int(protocol["trials"]),
+                    seed=int(protocol["seed"]),
+                    output_dir=run_dir,
+                    search_bounds=protocol.get("search_bounds"),
+                    algorithm=str(protocol["algorithm"]),
+                )
+            else:
+                metrics = run_toy_optimization(
+                    trials=int(protocol["trials"]),
+                    seed=int(protocol["seed"]),
+                    output_dir=run_dir,
+                    search_bounds=protocol.get("search_bounds"),
+                )
             report = results_analyst_agent(metrics, plan)
             (run_dir / "report.md").write_text(report, encoding="utf-8")
             manifest = {
@@ -85,11 +105,7 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                 "campaign_id": plan.get("lineage", {}).get("campaign_id", plan["plan_id"]),
                 "iteration": plan.get("lineage", {}).get("iteration", 1),
                 "parent_run_id": plan.get("lineage", {}).get("parent_run_id"),
-                "parameters": {
-                    "trials": int(protocol["trials"]),
-                    "seed": int(protocol["seed"]),
-                    "search_bounds": protocol.get("search_bounds", {"x": [-5.0, 5.0], "y": [-5.0, 5.0]}),
-                },
+                "parameters": run_parameters,
                 "metrics": metrics,
                 "started_at": tracked.started_at,
                 "completed_at": datetime.now(timezone.utc).isoformat(),
@@ -99,19 +115,20 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
             (run_dir / "manifest.json").write_text(
                 json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
             )
-            tracked.log_parameters(
-                {
-                    "experiment_id": protocol["experiment_id"],
-                    "trials": int(protocol["trials"]),
-                    "seed": int(protocol["seed"]),
-                    "search_x_min": protocol.get("search_bounds", {"x": [-5.0, 5.0]})["x"][0],
-                    "search_x_max": protocol.get("search_bounds", {"x": [-5.0, 5.0]})["x"][1],
-                    "search_y_min": protocol.get("search_bounds", {"y": [-5.0, 5.0]})["y"][0],
-                    "search_y_max": protocol.get("search_bounds", {"y": [-5.0, 5.0]})["y"][1],
-                    "source_revision": source_revision,
-                    "plan_sha256": approval["plan_sha256"],
-                }
-            )
+            tracking_parameters = {
+                "experiment_id": protocol["experiment_id"],
+                "trials": int(protocol["trials"]),
+                "seed": int(protocol["seed"]),
+                "search_x_min": protocol.get("search_bounds", {"x": [-5.0, 5.0]})["x"][0],
+                "search_x_max": protocol.get("search_bounds", {"x": [-5.0, 5.0]})["x"][1],
+                "search_y_min": protocol.get("search_bounds", {"y": [-5.0, 5.0]})["y"][0],
+                "search_y_max": protocol.get("search_bounds", {"y": [-5.0, 5.0]})["y"][1],
+                "source_revision": source_revision,
+                "plan_sha256": approval["plan_sha256"],
+            }
+            if experiment_id == ACKLEY_EXPERIMENT:
+                tracking_parameters["algorithm"] = str(protocol["algorithm"])
+            tracked.log_parameters(tracking_parameters)
             tracked.log_metrics(metrics)
             tracked.log_artifacts(run_dir)
             tracked.set_tags(
@@ -142,11 +159,7 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                     "campaign_id": plan.get("lineage", {}).get("campaign_id", plan["plan_id"]),
                     "iteration": plan.get("lineage", {}).get("iteration", 1),
                     "parent_run_id": plan.get("lineage", {}).get("parent_run_id"),
-                    "parameters": {
-                        "trials": int(protocol["trials"]),
-                        "seed": int(protocol["seed"]),
-                        "search_bounds": protocol.get("search_bounds", {"x": [-5.0, 5.0], "y": [-5.0, 5.0]}),
-                    },
+                    "parameters": run_parameters,
                     "started_at": tracked.started_at,
                     "files": ["plan.json", "approval.json", "error.txt", "manifest.json"],
                 }
