@@ -14,6 +14,7 @@ from typing import Any
 from . import __version__
 from .agents import create_plan, intake_agent, is_supported_experiment, validate_plan
 from .approval import sha256_file, write_approval
+from .experiment_tracking import load_tracking, publish_campaign, publish_run
 from . import generic_campaign
 from .measurement_draft import draft_measurement
 from .planning import draft_design, read_request
@@ -167,10 +168,15 @@ def _run_command(args: argparse.Namespace) -> int:
     plan_path = args.plan.expanduser().resolve()
     project_root = _project_root(plan_path, args.project_dir)
     plan = _load_plan(plan_path, project_root)
+    tracking = load_tracking(project_root)
     run_dir = run_approved_plan(plan_path, plan, project_root)
     print(f"Experiment finished. MLflow run ID: {run_dir.name}")
     print(f"Local results: {run_dir}")
     print(f"MLflow tracking database: {project_root / 'mlflow' / 'tracking.db'}")
+    if tracking is not None:
+        issue = _publish_after_run(lambda: publish_run(project_root, tracking, run_dir.name))
+        if issue:
+            print(f"GitHub experiment: {issue}")
     return 0
 
 
@@ -211,23 +217,62 @@ def _campaign_command(args: argparse.Namespace) -> int:
         raise ValueError("Campaign schema 1 is historical. Migrate to generic schema 2 before approval or execution.")
     charter = service.load_charter(charter_path, project_root)
     _check_project_plugin(project_root, charter["experiment_id"])
+    tracking = None
+    if charter["authority"]["github_writes"] and args.campaign_command != "status":
+        tracking = load_tracking(project_root)
+        if tracking is None:
+            raise ValueError("GitHub publication requires [experiment_tracking] in research-factory.toml.")
     if args.campaign_command == "validate":
         print(json.dumps({"valid": True, "charter_id": charter["charter_id"],
                           "sha256": sha256_file(charter_path), "budget": charter["budget"]}, indent=2))
         return 0
     if args.campaign_command == "approve":
+        if tracking:
+            print(f"Approved runs may publish experiment summaries to {tracking.repository}.")
         print(f"Charter approval saved: {service.approve_charter(charter_path, project_root)}")
         return 0
     if args.campaign_command == "status":
         print(json.dumps(service.campaign_status(charter_path, project_root), indent=2))
         return 0
     if args.campaign_command == "run":
-        print(json.dumps(service.run_campaign(charter_path, project_root, args.max_steps), indent=2))
-        return 0
-    if args.campaign_command == "stop":
-        print(json.dumps(service.stop_campaign(charter_path, project_root, args.reason), indent=2))
-        return 0
-    raise ValueError("Unknown campaign command.")
+        try:
+            status = service.run_campaign(charter_path, project_root, args.max_steps)
+        except Exception:
+            if tracking:
+                _publish_after_run(lambda: publish_campaign(charter_path, project_root, tracking))
+            raise
+    else:
+        status = service.stop_campaign(charter_path, project_root, args.reason)
+    if tracking:
+        issue = _publish_after_run(lambda: publish_campaign(charter_path, project_root, tracking))
+        if issue:
+            status["github_issue"] = issue
+    print(json.dumps(status, indent=2))
+    return 0
+
+
+def _publish_after_run(publish):
+    try:
+        return publish()
+    except Exception as error:
+        print(f"Warning: GitHub publication failed. Retry with experiment publish. {error}", file=sys.stderr)
+        return None
+
+
+def _experiment_publish_command(args: argparse.Namespace) -> int:
+    charter = args.charter.expanduser().resolve() if args.charter else None
+    root = _project_root(charter or Path.cwd(), args.project_dir)
+    tracking = load_tracking(root)
+    if tracking is None:
+        raise ValueError("Set [experiment_tracking] in research-factory.toml before publishing.")
+    if charter:
+        issue = publish_campaign(charter, root, tracking, historical=True)
+        if issue is None:
+            raise ValueError("This campaign has no completed MLflow runs to publish.")
+    else:
+        issue = publish_run(root, tracking, args.run_id)
+    print(f"GitHub experiment: {issue}")
+    return 0
 
 
 def _proposal_command(args: argparse.Namespace) -> int:
@@ -304,6 +349,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     plugins = commands.add_parser("plugins", help="List installed research problem plugins.")
     plugins.set_defaults(handler=_plugins_command)
+
+    experiment = commands.add_parser("experiment", help="Publish recorded experiment results to GitHub.")
+    experiment_commands = experiment.add_subparsers(dest="experiment_command", required=True)
+    publish = experiment_commands.add_parser("publish", help="Publish or retry a GitHub experiment issue without running measurements.")
+    source = publish.add_mutually_exclusive_group(required=True)
+    source.add_argument("--charter", type=Path, help="Schema 2 campaign charter.")
+    source.add_argument("--run-id", help="Finished exact-plan MLflow run ID.")
+    publish.add_argument("--project-dir", type=Path, help="Research project root.")
+    publish.set_defaults(handler=_experiment_publish_command)
 
     init = commands.add_parser("init-problem", help="Create a version-pinned problem Git repository from the bundled template.")
     init.add_argument("name", help="Project folder name, for example P3.")

@@ -39,9 +39,9 @@ does not need a P2 plugin or P2 campaign branch.
 Approval is required before campaign execution. It pins the charter,
 measurement code, configuration, and initial dataset. Each step has a local
 decision, request, response, result, and MLflow run. Stopped, failed, or
-interrupted campaigns do not silently resume. Research GitHub commits and
-issues can document methodology changes; automatic issue creation from
-campaign outcomes is still future work.
+interrupted campaigns do not silently resume. An approved campaign can publish
+an issue labeled `experiment` in its problem repo with the progress summary
+and links to MLflow results. See [GitHub experiment records](experiment_tracking.md).
 
 See [creating a problem](creating_problem.md), [campaign charters](campaign_charters.md),
 and [architecture](architecture.md) for the operational contract. The old

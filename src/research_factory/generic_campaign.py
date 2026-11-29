@@ -125,9 +125,10 @@ def load_charter(path: Path, project_root: Path) -> dict[str, Any]:
     if not isinstance(policy.get("seed"), int) or isinstance(policy["seed"], bool) or policy["seed"] < 0:
         raise ValueError("Policy requires a nonnegative integer seed.")
     authority = charter.get("authority", {})
-    if authority != {"execution": "local", "network_access": False, "remote_execution": False,
-                     "source_changes": False, "github_writes": False}:
-        raise ValueError("Generic campaign authority must be local measurement only.")
+    if (not isinstance(authority, dict) or type(authority.get("github_writes")) is not bool
+            or authority != {"execution": "local", "network_access": False, "remote_execution": False,
+                             "source_changes": False, "github_writes": authority["github_writes"]}):
+        raise ValueError("Charter authority must specify local measurement and a GitHub publication choice.")
     return charter
 
 
@@ -310,10 +311,10 @@ def _decision(charter: dict[str, Any], rows: list[dict[str, Any]], step: int, ro
     return decision
 
 
-def campaign_status(path: Path, root: Path) -> dict[str, Any]:
+def campaign_status(path: Path, root: Path, *, verify_current_approval: bool = True) -> dict[str, Any]:
     charter = load_charter(path, root)
     approval_path = _state(root, charter) / "charter.approval.json"
-    if approval_path.exists():
+    if verify_current_approval and approval_path.exists():
         _approval(path, root, charter)
     events = _events(root, charter)
     rows = _history(root, charter, events)

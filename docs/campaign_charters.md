@@ -19,6 +19,10 @@ and an MLflow run. An invalid result or failed command halts the campaign.
 The record also pins the framework runner source and any additional
 project-local files declared in `measurement.source_files`.
 
+Enable `authority.github_writes` before approval to publish the campaign
+summary and MLflow links to the configured problem repo. See
+[GitHub experiment records](experiment_tracking.md).
+
 Three decision policies are currently available:
 
 | Policy | Decision process | Use |

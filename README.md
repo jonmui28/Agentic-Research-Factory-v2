@@ -66,9 +66,12 @@ proposer to recommend a scientific comparison. It saves the evidence,
 rationale, and role settings for review. See [research agent roles](docs/research_roles.md)
 for the commands and a synthetic P1 example.
 
+Each problem can publish an issue labeled `experiment` in its own GitHub
+repository, with links to the recorded MLflow results. See the
+[experiment tracking guide](docs/experiment_tracking.md) for setup and retries.
+
 The older `plan`, `approve`, `run`, and `plugins` commands are retained for
 historical exact-plan experiments. New problems should use schema 2 campaigns.
-SSH execution and automated GitHub issue updates are future adapters; the
-current campaign authority is local and writes evidence to the problem repo.
+SSH execution is a future adapter.
 
 See the [architecture](docs/architecture.md) and [overview](docs/agentic-research-factory-overview.md).

@@ -79,6 +79,12 @@ class GenericCampaignTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = self._project(Path(temp))
             project = path.parents[1]
+            charter = json.loads(path.read_text(encoding="utf-8"))
+            charter["authority"]["github_writes"] = True
+            path.write_text(json.dumps(charter), encoding="utf-8")
+            with (project / "research-factory.toml").open("a", encoding="utf-8") as config:
+                config.write('\n[experiment_tracking]\nrepository = "test-owner/test-problem"\n'
+                             'mlflow_url = "http://127.0.0.1:5000"\n')
             state = project / "runs" / "_campaigns" / "test-campaign"
             state.mkdir(parents=True)
             (state / "charter.approval.json").write_text(json.dumps({
@@ -89,20 +95,43 @@ class GenericCampaignTests(unittest.TestCase):
                                  "initial_dataset": sha256_file(project / "initial.csv")},
                 "approved_at": "2026-11-29T00:00:00+00:00", "approved_by_local_account": "test"
             }), encoding="utf-8")
-            child = ('import json,sys;from pathlib import Path;'
-                     'from research_factory.generic_campaign import run_campaign;'
-                     'p=Path(sys.argv[1]);print(json.dumps(run_campaign(p,p.parents[1],2)))')
+            child = """
+import json
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from research_factory.cli import build_parser
+
+path = Path(sys.argv[1])
+args = build_parser().parse_args(["campaign", "run", "--charter", str(path),
+                                  "--project-dir", str(path.parents[1]), "--max-steps", "2"])
+
+def fake_issue(root, config, state, key, title, summary):
+    (state / "published-summary.md").write_text(summary, encoding="utf-8")
+    assert config.repository == "test-owner/test-problem"
+    assert key == "campaign:test-campaign"
+    return "https://github.com/test-owner/test-problem/issues/1"
+
+with patch("research_factory.experiment_tracking._publish", side_effect=fake_issue) as publisher:
+    assert args.handler(args) == 0
+    assert publisher.call_count == 1
+"""
             result = subprocess.run([sys.executable, "-c", child, str(path)], capture_output=True,
                                     text=True, timeout=120, cwd=project,
                                     env={**os.environ, "MLFLOW_DISABLE_AGENT_HINT": "1",
                                          "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
             self.assertEqual(result.returncode, 0, result.stderr)
-            status = json.loads(result.stdout.strip().splitlines()[-1])
+            status = json.loads(result.stdout)
             self.assertEqual(status["completed_steps"], 2)
             self.assertEqual(status["total_measurements"], 4)
             self.assertEqual(status["status"], "complete")
+            self.assertEqual(status["github_issue"], "https://github.com/test-owner/test-problem/issues/1")
             self.assertTrue((project / "mlflow" / "tracking.db").is_file())
             self.assertTrue((state / "steps" / "0002" / "result.json").is_file())
+            events = [json.loads(line) for line in (state / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+            summary = (state / "published-summary.md").read_text(encoding="utf-8")
+            for event in (e for e in events if e["type"] == "completed"):
+                self.assertRegex(summary, rf"http://127\.0\.0\.1:5000/#/experiments/\d+/runs/{event['mlflow_run_id']}")
 
     def test_approved_measurement_source_is_immutable(self):
         with tempfile.TemporaryDirectory() as temp:

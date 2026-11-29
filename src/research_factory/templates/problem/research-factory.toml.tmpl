@@ -7,3 +7,9 @@ command = ["{python}", "measurement.py", "{request}", "{response}"]
 timeout_seconds = 60
 # List any additional project-local code or data files imported by measurement.py.
 source_files = []
+
+# Enable per-problem GitHub experiment issues by filling in these settings.
+# For campaigns, also set authority.github_writes = true before approval.
+# [experiment_tracking]
+# repository = "owner/problem-repo"
+# mlflow_url = "http://127.0.0.1:5000"
