@@ -41,7 +41,13 @@ P1 uses the same commands with its own request, `requests/ackley_request.md`, an
 
 ## Building another project
 
-Create a separate Git repository with a Python package and an entry point in the `research_factory.problems` group. Implement the [plugin contract](docs/plugin_contract.md). Install it in the same environment as the factory. The framework discovers it by experiment ID, validates its plan, and invokes its trusted runner only after approval.
+Use the bundled, version-pinned template to create a separate local Git repository:
+
+```powershell
+research-factory init-problem P3 --parent-dir C:\Users\jonmu\Documents\Agentic-Research-Workspace --factory-dir C:\Users\jonmu\Documents\Agentic-Research-Factory-v2
+```
+
+The scaffold includes a Python package, plugin entry point, project configuration, request, problem and protocol documents, Git ignore rules, and an optional multi-root workspace file. It cannot run until its problem-specific checks and experiment are implemented. See [creating a problem](docs/creating_problem.md) and the [plugin contract](docs/plugin_contract.md) for the full process. The framework discovers installed plugins by experiment ID and invokes their trusted runner only after plan review and approval.
 
 The currently implemented roles are deterministic. Future model-backed suggestions can use the same plan and approval gate. The project plugin remains responsible for scientific and resource validation. SSH execution is a later adapter, not part of this local workflow. For manual remote commands on Penn's Locust host, see [docs/locust-ssh.md](docs/locust-ssh.md).
 

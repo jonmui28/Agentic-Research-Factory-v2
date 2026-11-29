@@ -11,10 +11,12 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .agents import create_plan, is_supported_experiment, validate_plan
+from . import __version__
+from .agents import create_plan, intake_agent, is_supported_experiment, validate_plan
 from .approval import sha256_file, write_approval
 from .plugins import available_problems
 from .runner import run_approved_plan
+from .scaffold import init_problem
 
 
 def _project_root(path: Path, override: Path | None = None) -> Path:
@@ -46,8 +48,11 @@ def _load_plan(path: Path, project_root: Path) -> dict[str, Any]:
     value = json.loads(resolved.read_text(encoding="utf-8"))
     if not isinstance(value, dict) or value.get("schema_version") != 3:
         raise ValueError("This plan uses an obsolete schema. Draft a new plan for the installed plugin.")
+    protocol = value.get("protocol")
+    if not isinstance(protocol, dict):
+        raise ValueError("Plan protocol is malformed.")
+    _check_project_plugin(project_root, protocol.get("experiment_id"))
     validate_plan(value)
-    _check_project_plugin(project_root, value["protocol"].get("experiment_id"))
     return value
 
 
@@ -56,11 +61,20 @@ def _check_project_plugin(project_root: Path, experiment_id: str | None) -> None
     if not config_path.is_file():
         raise ValueError(f"Project configuration is missing: {config_path}")
     config = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    expected = config.get("project", {}).get("experiment_id")
+    project = config.get("project")
+    if not isinstance(project, dict):
+        raise ValueError(f"Project configuration has no [project] table: {config_path}")
+    expected = project.get("experiment_id")
     if not isinstance(expected, str) or not expected:
         raise ValueError(f"Project configuration has no [project].experiment_id: {config_path}")
     if experiment_id != expected:
         raise ValueError(f"Experiment {experiment_id!r} does not belong to project {project_root}.")
+    required_version = project.get("framework_version")
+    if required_version is not None and required_version != __version__:
+        raise ValueError(
+            f"Project requires Agentic Research Factory {required_version}; "
+            f"this environment has {__version__}."
+        )
 
 
 def _plan_command(args: argparse.Namespace) -> int:
@@ -69,9 +83,9 @@ def _plan_command(args: argparse.Namespace) -> int:
         raise FileNotFoundError(f"Request file not found: {request_path}")
     request_text = request_path.read_text(encoding="utf-8")
     project_root = _project_root(request_path, args.project_dir)
+    _check_project_plugin(project_root, intake_agent(request_text).get("experiment_id"))
     previous_run = _previous_run_context(args.from_run, project_root) if args.from_run else None
     plan = create_plan(request_text, trials=args.trials, seed=args.seed, previous_run=previous_run)
-    _check_project_plugin(project_root, plan["protocol"].get("experiment_id"))
     plans_dir = project_root / "plans"
     plans_dir.mkdir(parents=True, exist_ok=True)
     plan_path = plans_dir / f"{plan['plan_id']}.json"
@@ -161,6 +175,19 @@ def _plugins_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _init_problem_command(args: argparse.Namespace) -> int:
+    destination, workspace = init_problem(
+        args.name, args.parent_dir, args.experiment_id, args.factory_dir
+    )
+    print(f"Created local Git repository: {destination}")
+    print(f"Pinned framework version: {__version__}")
+    if workspace:
+        print(f"Multi-root workspace: {workspace}")
+    print(f"Edit the problem definition and plugin, then install: python -m pip install -e {destination}")
+    print("The generated plugin rejects execution until its method, protocol, and runner are implemented.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="research-factory",
@@ -188,6 +215,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     plugins = commands.add_parser("plugins", help="List installed research problem plugins.")
     plugins.set_defaults(handler=_plugins_command)
+
+    init = commands.add_parser("init-problem", help="Create a version-pinned problem Git repository from the bundled template.")
+    init.add_argument("name", help="Project folder name, for example P3.")
+    init.add_argument("--parent-dir", type=Path, default=Path.cwd(), help="Existing parent directory; defaults to the current directory.")
+    init.add_argument("--experiment-id", help="Unique experiment ID; defaults to <name>-experiment.")
+    init.add_argument("--factory-dir", type=Path, help="Factory checkout to include in a multi-root .code-workspace file.")
+    init.set_defaults(handler=_init_problem_command)
     return parser
 
 
