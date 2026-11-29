@@ -124,6 +124,11 @@ def load_charter(path: Path, project_root: Path) -> dict[str, Any]:
     policy = charter.get("policy", {})
     if policy.get("type") not in {"random_search", "gp_expected_improvement", "codex_exec"}:
         raise ValueError("Unsupported generic decision policy.")
+    if "gp_length_scale" in policy and (
+        policy["type"] != "gp_expected_improvement"
+        or policy["gp_length_scale"] not in ("fixed_shared", "fit_shared")
+    ):
+        raise ValueError("gp_length_scale must be fixed_shared or fit_shared for GP expected improvement.")
     if not isinstance(policy.get("seed"), int) or isinstance(policy["seed"], bool) or policy["seed"] < 0:
         raise ValueError("Policy requires a nonnegative integer seed.")
     authority = charter.get("authority", {})
@@ -209,15 +214,19 @@ def approve_charter(path: Path, root: Path) -> Path:
     return approval
 
 
-def _approval(path: Path, root: Path, charter: dict[str, Any]) -> dict[str, Any]:
+def _approval(path: Path, root: Path, charter: dict[str, Any], *,
+              verify_current_environment: bool = True) -> dict[str, Any]:
     approval = _state(root, charter) / "charter.approval.json"
     if not approval.is_file():
         raise ValueError("Charter is not approved. Use campaign approve first.")
     record = json.loads(approval.read_text(encoding="utf-8"))
-    if (record.get("charter_id") != charter["charter_id"] or
-            record.get("charter_sha256") != sha256_file(path) or
-            record.get("fingerprints") != _fingerprints(root, charter)):
+    if record.get("charter_id") != charter["charter_id"] or record.get("charter_sha256") != sha256_file(path):
+        raise ValueError("Approved charter changed; use the originally approved charter.")
+    if verify_current_environment and record.get("fingerprints") != _fingerprints(root, charter):
         raise ValueError("Approved charter or measurement code changed; draft and approve a new charter.")
+    if not verify_current_environment and (initial := charter.get("initial_dataset")):
+        if record["fingerprints"].get("initial_dataset") != sha256_file(_inside(root, initial)):
+            raise ValueError("The initial dataset differs from the approved experiment.")
     return record
 
 
@@ -248,6 +257,20 @@ def _history(root: Path, charter: dict[str, Any], events: list[dict[str, Any]]) 
             raise ValueError("MLflow result differs from local campaign evidence.")
         rows.append(row)
     return rows
+
+
+def fit_campaign_gp(inputs, values, policy: dict[str, Any]):
+    from sklearn.gaussian_process import GaussianProcessRegressor
+    from sklearn.gaussian_process.kernels import Matern, WhiteKernel
+
+    fit_shared = policy.get("gp_length_scale", "fixed_shared") == "fit_shared"
+    kernel = Matern(length_scale=1.0, length_scale_bounds=(0.02, 2.0), nu=2.5)
+    kernel += WhiteKernel(noise_level=1e-8, noise_level_bounds="fixed")
+    gp = GaussianProcessRegressor(
+        kernel=kernel, normalize_y=True, random_state=policy["seed"],
+        optimizer="fmin_l_bfgs_b" if fit_shared else None,
+    )
+    return gp.fit(inputs, values)
 
 
 def _decision(charter: dict[str, Any], rows: list[dict[str, Any]], step: int, root: Path) -> dict[str, Any]:
@@ -284,17 +307,14 @@ def _decision(charter: dict[str, Any], rows: list[dict[str, Any]], step: int, ro
     elif policy["type"] == "gp_expected_improvement" and len(rows) >= max(3, len(keys) + 1):
         import numpy as np
         from scipy.stats import norm
-        from sklearn.gaussian_process import GaussianProcessRegressor
-        from sklearn.gaussian_process.kernels import Matern, WhiteKernel
         x = np.array([[row["inputs"][k] for k in keys] for row in rows], dtype=float)
         y = np.array([row["observations"][charter["goal"]["objective"]["name"]] for row in rows], dtype=float)
         if charter["goal"]["objective"]["direction"] == "minimize":
             y = -y
         scale = np.array([bounds[k][1] - bounds[k][0] for k in keys])
         low = np.array([bounds[k][0] for k in keys])
-        model = GaussianProcessRegressor(kernel=Matern(nu=2.5) + WhiteKernel(noise_level=1e-8),
-                                         normalize_y=True, random_state=policy["seed"], optimizer=None)
-        model.fit((x - low) / scale, y)
+        length_scale = policy.get("gp_length_scale", "fixed_shared")
+        model = fit_campaign_gp((x - low) / scale, y, policy)
         candidates = np.array([[rng.random() for _ in keys] for _ in range(2048)])
         mean, std = model.predict(candidates, return_std=True)
         improvement = mean - max(y) - 0.01 * max(float(np.std(y)), 1e-6)
@@ -303,9 +323,25 @@ def _decision(charter: dict[str, Any], rows: list[dict[str, Any]], step: int, ro
         for index, point in enumerate(candidates):
             if np.any(np.linalg.norm((x - low) / scale - point, axis=1) < 1e-6):
                 ei[index] = -1
-        chosen = candidates[int(np.argmax(ei))] * scale + low
+        selected = int(np.argmax(ei))
+        if ei[selected] < 0:
+            raise ValueError("GP expected improvement found no unmeasured candidate.")
+        chosen = candidates[selected] * scale + low
+        sign = -1 if charter["goal"]["objective"]["direction"] == "minimize" else 1
         decision = {"action": "measure", "inputs": dict(zip(keys, map(float, chosen))),
-                    "rationale": "Gaussian process expected improvement over observed objective values."}
+                    "rationale": "Gaussian process expected improvement over observed objective values.",
+                    "gp_diagnostics": {
+                        "kernel": "Matern 5/2", "length_scale_mode": length_scale,
+                        "length_scale": float(model.kernel_.k1.length_scale),
+                        "length_scale_bounds": [0.02, 2.0] if length_scale == "fit_shared" else None,
+                        "input_scale": "inputs normalized to [0, 1]",
+                        "log_marginal_likelihood": float(model.log_marginal_likelihood_value_),
+                        "predicted_mean": float(sign * mean[selected]),
+                        "predicted_std": float(std[selected]),
+                        "expected_improvement": float(ei[selected]),
+                        "candidate_count": len(candidates), "selected_candidate_index": selected,
+                        "training_observations": len(rows),
+                    }}
     else:
         decision = {"action": "measure", "inputs": {k: rng.uniform(*bounds[k]) for k in keys},
                     "rationale": "Seeded global exploration before surrogate fitting."}
@@ -397,6 +433,12 @@ def run_campaign(path: Path, root: Path, max_steps: int) -> dict[str, Any]:
                 observations = {key: _number(response["observations"][key], key) for key in charter["observations"]}
                 row = {"inputs": request["inputs"], "observations": observations, "source": "measured",
                        "measurement_id": request["measurement_id"]}
+                if gp := decision.get("gp_diagnostics"):
+                    observed = observations[charter["goal"]["objective"]["name"]]
+                    row["gp_diagnostics"] = {
+                        **gp, "observed_objective": observed,
+                        "prediction_error": observed - gp["predicted_mean"],
+                    }
                 _json(work / "result.json", row)
                 result_digest = sha256_file(work / "result.json")
                 with experiment.run(request["measurement_id"], {
@@ -406,6 +448,12 @@ def run_campaign(path: Path, root: Path, max_steps: int) -> dict[str, Any]:
                 }) as run:
                     run.log_parameters(request["inputs"])
                     run.log_metrics(observations)
+                    if "gp_diagnostics" in row:
+                        run.log_metrics({
+                            f"gp.{key}": row["gp_diagnostics"][key]
+                            for key in ("length_scale", "log_marginal_likelihood", "predicted_mean",
+                                        "predicted_std", "expected_improvement", "prediction_error")
+                        })
                     for artifact in ("request.json", "response.json", "result.json", "decision.json", "stdout.log", "stderr.log"):
                         run.log_artifact(work / artifact)
                     for artifact in ("evidence.json", "prompt.txt", "decision.log", "decision.stdout.log"):

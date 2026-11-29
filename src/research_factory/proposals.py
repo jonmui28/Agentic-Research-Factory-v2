@@ -37,7 +37,7 @@ def campaign_evidence(charter_path: Path, root: Path, actions_path: Path | None,
     if (state / "run.lock").exists():
         raise ValueError("Wait for the active campaign step before requesting a proposal.")
     if (state / "charter.approval.json").is_file():
-        campaign._approval(charter_path, root, charter)
+        campaign._approval(charter_path, root, charter, verify_current_environment=False)
     digest = sha256_file(charter_path)
     events = campaign._events(root, charter)
     completed = [event for event in events if event.get("type") == "completed"]
@@ -65,7 +65,14 @@ def campaign_evidence(charter_path: Path, root: Path, actions_path: Path | None,
             raise ValueError("Candidate action file must be in the problem repository.")
         actions = json.loads(path.read_text(encoding="utf-8-sig"))
     context = {"charter_id": charter["charter_id"], "charter_sha256": digest,
-               "objective": charter["goal"]["objective"], "inputs": charter["inputs"]}
+               "objective": charter["goal"]["objective"], "inputs": charter["inputs"],
+               "initial_policy": charter["policy"]}
+    if (gp_path := state / "summary" / "gp-summary.json").is_file():
+        gp = json.loads(gp_path.read_text(encoding="utf-8"))
+        if gp.get("charter_id") == charter["charter_id"] and gp.get("measurements") == len(rows):
+            context["gp_summary"] = {key: gp[key] for key in (
+                "final_length_scale", "mean_absolute_error", "root_mean_squared_error",
+            ) if key in gp}
     if follow_up_budget is not None:
         if follow_up_budget < 1 or not completed:
             raise ValueError("A follow-up needs a positive planning budget and recorded measurements.")
@@ -90,23 +97,33 @@ def _check_citations(citations: list[str], known_ids: set[str], *, required: boo
         raise ValueError("This claim or decision requires an evidence citation.")
 
 
-def _check_decision(decision: dict, snapshot: Evidence, known_ids: set[str]) -> None:
+def _check_decision(decision: dict, snapshot: Evidence, known_ids: set[str],
+                    *, open_proposals: bool = False) -> None:
     action = decision["action"]
     candidate_id = decision["candidate_id"]
     question = decision["question"]
     outcomes = decision["expected_outcomes"]
+    method = decision.get("method_proposal")
     if not decision["rationale"].strip():
         raise ValueError("Decision needs a rationale.")
     _check_citations(decision["evidence_ids"], known_ids, required=bool(known_ids) and action != "ask")
     if action == "propose":
         cost_by_id = {candidate.id: candidate.measurement_cost for candidate in snapshot.actions}
-        if candidate_id not in cost_by_id:
-            raise ValueError("Proposed candidate is not in the snapshot.")
-        if cost_by_id[candidate_id] > snapshot.remaining_measurements:
+        if method is not None:
+            if not open_proposals or candidate_id is not None:
+                raise ValueError("An open-ended method requires permission and a null candidate ID.")
+            if not method["description"].strip() or method["measurement_cost"] < 1:
+                raise ValueError("The proposed method needs a description and a positive measurement cost.")
+            cost = method["measurement_cost"]
+        else:
+            if candidate_id not in cost_by_id:
+                raise ValueError("Proposed candidate is not in the snapshot.")
+            cost = cost_by_id[candidate_id]
+        if cost > snapshot.remaining_measurements:
             raise ValueError("Proposed candidate exceeds the remaining measurement budget.")
         if question is not None or len({item.strip() for item in outcomes if item.strip()}) < 2:
             raise ValueError("A proposal needs at least two distinct expected outcomes and a null question.")
-    elif candidate_id is not None or outcomes:
+    elif candidate_id is not None or method is not None or outcomes:
         raise ValueError("Only a proposal may select a candidate or supply expected outcomes.")
     elif action == "ask" and (question is None or not question.strip()):
         raise ValueError("An ask needs a specific question.")
@@ -116,7 +133,7 @@ def _check_decision(decision: dict, snapshot: Evidence, known_ids: set[str]) -> 
 
 def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
             mode: Literal["campaign", "replay"] = "replay",
-            max_iterations: int | None = None) -> tuple[Path, dict]:
+            max_iterations: int | None = None, open_proposals: bool = False) -> tuple[Path, dict]:
     if max_iterations is not None and max_iterations < 1:
         raise ValueError("--max-iterations must be positive.")
     snapshot = read_snapshot()
@@ -127,7 +144,8 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
     path = directory / "proposal.json"
     traces: list[dict] = []
     record = {"schema_version": 1, "evidence_mode": mode, "snapshot_sha256": digest, "created_at": campaign._now(),
-              "status": "pending", "invocations": traces, "execution_authorized": False}
+              "status": "pending", "invocations": traces, "execution_authorized": False,
+              "open_proposals": open_proposals}
     iterations: list[dict] = []
     if max_iterations is not None:
         record.update(schema_version=2, iterations=iterations, max_iterations=max_iterations)
@@ -153,10 +171,10 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
         status = "ready_for_review"
         for number in range(1, (max_iterations or 1) + 1):
             decision = run_role("next_step_proposer", {
-                "snapshot": payload, "analysis": analysis, "revision": revision,
+                "snapshot": payload, "analysis": analysis, "revision": revision, "open_proposals": open_proposals,
             }, number)
             record["decision"] = decision
-            _check_decision(decision, snapshot, known_ids)
+            _check_decision(decision, snapshot, known_ids, open_proposals=open_proposals)
             if max_iterations is None:
                 break
             entry = {"number": number, "decision": decision, "status": "pending"}
@@ -165,29 +183,33 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
                 status = "needs_clarification" if decision["action"] == "ask" else "ready_for_review"
                 entry["status"] = status
                 break
-            candidate = next(item for item in snapshot.actions if item.id == decision["candidate_id"])
+            method = decision.get("method_proposal")
+            if method is None:
+                candidate = next(item for item in snapshot.actions if item.id == decision["candidate_id"])
+                method = candidate.model_dump(mode="json")
+            cost = method["measurement_cost"]
             cited = [item for item in payload["evidence"] if item["id"] in decision["evidence_ids"]]
             evidence_context = json.dumps({"evidence": cited, "analysis": analysis}, ensure_ascii=False)
             brief = {
-                "question": candidate.description,
+                "question": method["description"],
                 "hypotheses": decision["expected_outcomes"],
                 "constraints": [
-                    f"Candidate parameters: {candidate.model_dump_json()}",
-                    f"Use at most {candidate.measurement_cost} new measurements. Separate approval is required.",
+                    f"Proposed method: {json.dumps(method, ensure_ascii=False)}",
+                    f"Use at most {cost} new measurements. Separate approval is required.",
                     "The draft measurement_budget counts new calls only. Report any reused data separately.",
                     f"Proposer rationale: {decision['rationale']}",
                     f"Cited prior measurements and analysis: {evidence_context}",
                 ],
                 "open_questions": [],
             }
-            same_candidate = revision and revision["previous_decision"]["candidate_id"] == candidate.id
+            same_candidate = revision and revision["previous_decision"]["candidate_id"] == decision["candidate_id"]
             design_revision = ({key: revision[key] for key in ("previous_design", "previous_review")}
                                if same_candidate else None)
             design = run_role("experimental_designer", {
                 "brief": brief, "available_methods": [], "revision": design_revision,
             }, number)
             entry["design"] = design
-            _validate_design(design, [], candidate.measurement_cost)
+            _validate_design(design, [], cost)
             review = run_role("plan_reviewer", {
                 "brief": brief, "design": design,
                 "previous_review": revision["previous_review"] if same_candidate else None,

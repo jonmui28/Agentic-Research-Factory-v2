@@ -38,6 +38,8 @@ def proposal_sections(record: dict, evidence: Evidence, *, in_experiment: bool =
         selected = next((item for item in evidence.actions if item.id == decision["candidate_id"]), None)
         if selected:
             lines.extend(["", f"**{selected.description}**", "", f"Candidate measurement cost **{selected.measurement_cost}**."])
+        if method := decision.get("method_proposal"):
+            lines.extend(["", method["description"], "", f"Proposed new measurements **{method['measurement_cost']}**."])
         if decision.get("question"):
             lines.extend(["", f"**Question for the researcher**", "", decision["question"]])
         lines.extend(["", decision["rationale"] + citations(decision["evidence_ids"])])

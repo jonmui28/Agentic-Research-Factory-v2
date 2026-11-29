@@ -133,6 +133,10 @@ with patch("research_factory.experiment_tracking._publish", side_effect=fake_iss
             self.assertIn("## Experiment design", report.read_text(encoding="utf-8"))
             self.assertTrue((project / "mlflow" / "tracking.db").is_file())
             self.assertTrue((state / "steps" / "0002" / "result.json").is_file())
+            last = json.loads((state / "steps" / "0002" / "result.json").read_text(encoding="utf-8"))
+            gp = last["gp_diagnostics"]
+            self.assertEqual(gp["length_scale_mode"], "fixed_shared")
+            self.assertAlmostEqual(gp["prediction_error"], last["observations"]["y"] - gp["predicted_mean"])
             events = [json.loads(line) for line in (state / "events.jsonl").read_text(encoding="utf-8").splitlines()]
             summary = (state / "published-summary.md").read_text(encoding="utf-8")
             for event in (e for e in events if e["type"] == "completed"):

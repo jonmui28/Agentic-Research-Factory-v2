@@ -137,6 +137,16 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
                 lines.append(f"- Final gap to the reference **{gap:.17g}**")
             if (trajectory := summary_path.with_name("measurements.csv")).is_file():
                 lines.append(f"- {_link('Measurement trajectory', trajectory, state)}")
+    if (gp_path := state / "summary" / "gp-summary.json").is_file():
+        gp = json.loads(gp_path.read_text(encoding="utf-8"))
+        if gp.get("charter_id") == charter["charter_id"] and gp.get("measurements") == len(rows):
+            lines.extend(["", "### GP diagnostics", ""])
+            for field, label in (("final_length_scale", "Final fitted length scale"),
+                                 ("mean_absolute_error", "Mean absolute prediction error"),
+                                 ("root_mean_squared_error", "Root mean squared prediction error")):
+                if isinstance(value := gp.get(field), (int, float)):
+                    lines.append(f"- {label} **{value:.6g}**")
+            lines.append(f"- {_link('GP diagnostic summary', gp_path, state)}")
 
     if proposal := _current_proposal(state, digest, rows, completed):
         path, record, evidence = proposal

@@ -96,6 +96,12 @@ the next pass receives the previous proposal, design, and review. Ready
 designs, requests for clarification, and exhausted budgets end the loop.
 The new measurement budget describes a proposal for researcher approval.
 
+Use `--open-proposals` to request a method beyond the candidate list. Such
+a proposal must cite evidence and state a concrete method and measurement
+cost. It goes through the same planning and review flow. GP campaign
+evidence includes the initial policy and the predictions and observed errors
+recorded at each GP step.
+
 The factory checks evidence citations, candidate IDs, declared measurement
 costs, and snapshot freshness. Each attempt records the analysis and decision
 along with role settings and raw responses. An `ask` or `stop` is advice for

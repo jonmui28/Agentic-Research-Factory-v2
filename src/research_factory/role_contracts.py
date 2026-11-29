@@ -104,6 +104,11 @@ class Analysis(Contract):
     competing_explanations: list[str]
 
 
+class MethodProposal(Contract):
+    description: str
+    measurement_cost: int
+
+
 class Decision(Contract):
     action: Literal["propose", "ask", "stop"]
     candidate_id: str | None
@@ -111,6 +116,7 @@ class Decision(Contract):
     rationale: str
     evidence_ids: list[str]
     expected_outcomes: list[str]
+    method_proposal: MethodProposal | None
 
 
 class ProposalRevision(DesignRevision):
@@ -121,6 +127,7 @@ class ProposalInput(Contract):
     snapshot: Evidence
     analysis: Analysis
     revision: ProposalRevision | None
+    open_proposals: bool
 
 
 SCHEMAS: dict[str, type[Contract]] = {
@@ -134,8 +141,8 @@ SCHEMAS: dict[str, type[Contract]] = {
     "measurement-draft.v1": MeasurementDraft,
     "research-evidence.v1": Evidence,
     "research-analysis.v1": Analysis,
-    "proposal-input.v2": ProposalInput,
-    "experiment-proposal.v1": Decision,
+    "proposal-input.v3": ProposalInput,
+    "experiment-proposal.v2": Decision,
 }
 
 ROLE_CONTRACTS = {
@@ -144,5 +151,5 @@ ROLE_CONTRACTS = {
     "plan_reviewer": ("design-review-input.v2", "design-review.v2"),
     "measurement_integrator": ("measurement-directions.v1", "measurement-draft.v1"),
     "results_analyst": ("research-evidence.v1", "research-analysis.v1"),
-    "next_step_proposer": ("proposal-input.v2", "experiment-proposal.v1"),
+    "next_step_proposer": ("proposal-input.v3", "experiment-proposal.v2"),
 }

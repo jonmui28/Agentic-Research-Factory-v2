@@ -105,7 +105,12 @@ The hidden function `g` remains part of the measurement operation; it is not
 given to the decision policy as data.
 
 The Gaussian process policy selects an input using expected improvement. The
-Codex policy gives a model the visible measurement history and asks for a
+default keeps one shared length scale fixed. Set `policy.gp_length_scale` to
+`fit_shared` to fit one shared length scale on normalized inputs. GP steps
+record the length scale, predictive uncertainty, acquisition, and prediction
+error in their local results and MLflow.
+
+The Codex policy gives a model the visible measurement history and asks for a
 structured next action or a reasoned stop. Both pass through the same input
 bounds, budget, approval, and logging checks. The model's recommendation is
 an auditable decision, not a modification to executable code. A true blind

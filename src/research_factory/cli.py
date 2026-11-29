@@ -317,7 +317,7 @@ def _proposal_command(args: argparse.Namespace) -> int:
         output_root = generic_campaign._state(root, charter) / "proposals"
     path, record = propose(read_snapshot, output_root.expanduser().resolve(),
                            mode="replay" if args.evidence is not None else "campaign",
-                           max_iterations=args.max_iterations)
+                           max_iterations=args.max_iterations, open_proposals=args.open_proposals)
     result = {"record": str(path), "report": str(path.with_suffix(".md")), "status": record["status"]}
     if args.charter is not None:
         if experiment_report := _refresh_experiment_report(charter_path, root):
@@ -450,6 +450,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Prospective measurement budget for a separate, unapproved experiment.")
     proposal.add_argument("--max-iterations", type=int,
                           help="Enable proposer, designer, and reviewer collaboration with this pass limit.")
+    proposal.add_argument("--open-proposals", action="store_true",
+                          help="Allow advisory recommendations outside the candidate list.")
     proposal.set_defaults(handler=_proposal_command)
     return parser
 

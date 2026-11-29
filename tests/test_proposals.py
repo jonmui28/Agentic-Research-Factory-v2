@@ -21,6 +21,7 @@ ANALYSIS = {
 }
 DECISION = {
     "action": "propose", "candidate_id": "complete-pair-23", "question": None,
+    "method_proposal": None,
     "rationale": "Complete the pair before interpreting a method effect.",
     "evidence_ids": ["pair-23-incomplete"],
     "expected_outcomes": ["A lower DE objective supports improvement for seed 23.",
@@ -148,3 +149,25 @@ class ProposalTests(unittest.TestCase):
             self.assertEqual(cli.call_count, 1)
             self.assertEqual(record["status"], "rejected")
             self.assertEqual(record["invocations"][0]["raw_response"], '{"findings": []}')
+
+    def test_open_ended_method_is_advisory_and_requires_permission(self):
+        snapshot = read_replay(FIXTURE).model_copy(update={"actions": []})
+        method = {"description": "Test a new model configuration on the recorded starting data.",
+                  "measurement_cost": 20}
+        decision = {**DECISION, "candidate_id": None, "method_proposal": method}
+        draft = {"methods": ["new configuration"], "controls": [],
+                 "primary_metric": "Best objective", "measurement_budget": 20, "stopping_rule": "20 evaluations"}
+        review = {"verdict": "ready", "findings": [], "requested_changes": [], "unresolved_questions": []}
+        for permitted in (False, True):
+            with tempfile.TemporaryDirectory() as temp, patch(
+                "research_factory.proposals.invoke_role", side_effect=[ANALYSIS, decision, draft, review],
+            ) as invoke:
+                path, record = propose(lambda: snapshot, Path(temp), open_proposals=permitted, max_iterations=3)
+                self.assertFalse(record["execution_authorized"])
+                if permitted:
+                    self.assertEqual(record["status"], "ready_for_review")
+                    self.assertEqual(invoke.call_count, 4)
+                    self.assertIn(method["description"], path.with_suffix(".md").read_text(encoding="utf-8"))
+                else:
+                    self.assertEqual(record["status"], "rejected")
+                    self.assertEqual(invoke.call_count, 2)
