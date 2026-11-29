@@ -34,6 +34,12 @@ class Role:
     digest: str
 
 
+def save_role_record(path: Path, record: dict) -> None:
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
 def load_role(role_id: str) -> Role:
     if role_id not in ROLE_CONTRACTS:
         raise ValueError(f"Unknown research role: {role_id}")

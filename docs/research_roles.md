@@ -7,9 +7,9 @@ these files with the CLI and validates the input and response in Python.
 
 | Role | Contract | Entry point |
 | --- | --- | --- |
-| Research intake | Request → research brief | Defined for a future planning workflow |
-| Experimental designer | Brief and available methods → draft design | Defined for a future planning workflow |
-| Plan reviewer | Brief and draft design → scientific review | Defined for a future planning workflow |
+| Research intake | Request → research brief | First stage of `campaign design` |
+| Experimental designer | Brief and available methods → draft design | Second stage of `campaign design` |
+| Plan reviewer | Brief and draft design → scientific review | Third stage of `campaign design` |
 | Measurement integrator | Reference materials → script and assumptions | `measurement draft` |
 | Results analyst | Evidence snapshot → cited findings and uncertainties | First stage of `campaign propose` |
 | Next experiment proposer | Evidence and analysis → proposed test, question, or stop recommendation | Second stage of `campaign propose` |
@@ -17,9 +17,38 @@ these files with the CLI and validates the input and response in Python.
 Edit `model` and `reasoning_effort` in the individual role file to configure
 that role. An editable installation picks up edits directly. Rebuild a wheel to
 include changes in a packaged installation. Increase the role version when
-changing its instructions or model settings. Proposal attempts and successful
-measurement drafts record the role hash and requested settings. An unavailable
-model produces an error and a rejected record in the proposal workflow.
+changing its instructions or model settings. Designs, proposals, and successful
+measurement drafts record the role hash and requested settings. The design and
+proposal workflows save a rejected record if a model call fails.
+
+## Design an initial experiment
+
+From the problem directory, pass a Markdown, text, or JSON request to the
+planning agents. A JSON request has three fields. Set `question` and `context`
+to strings and `constraints` to an array of strings. You can also pass a question
+directly with `--question`.
+
+```powershell
+research-factory campaign design --request requests/request.md
+```
+
+When you have known methods or a fixed budget, provide them on the command
+line. Repeat `--method` to list the available methods.
+
+```powershell
+research-factory campaign design --question "Which search finds a better result with the same trial budget?" --method "uniform grid" --method "random sampling" --max-measurements 12
+```
+
+The CLI saves the input, brief, draft design, reviewer findings, and model
+records under `plans/_designs/<design-id>/design.json`. Review the design,
+answer any open questions, and use it to prepare a schema 2 charter. Approval
+and measurement execution use the charter commands.
+
+| Exit code | Result |
+| --- | --- |
+| 0 | Draft ready for your review |
+| 2 | Reviewer requested changes or intake left questions to clarify |
+| 1 | Invalid request, rejected design, or model call failure |
 
 ## Run a proposal checkpoint
 

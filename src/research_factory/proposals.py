@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from . import generic_campaign as campaign
 from .approval import sha256_file
-from .model_roles import invoke_role
+from .model_roles import invoke_role, save_role_record
 from .role_contracts import Evidence
 
 
@@ -76,12 +76,6 @@ def _digest(snapshot: Evidence) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _save_record(path: Path, record: dict) -> None:
-    temporary = path.with_suffix(".tmp")
-    campaign._json(temporary, record)
-    temporary.replace(path)
-
-
 def _check_citations(citations: list[str], known_ids: set[str], *, required: bool) -> None:
     if not set(citations) <= known_ids:
         raise ValueError("A role cited evidence IDs outside the snapshot.")
@@ -125,7 +119,7 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
     record = {"schema_version": 1, "evidence_mode": mode, "snapshot_sha256": digest, "created_at": campaign._now(),
               "status": "pending", "invocations": traces, "execution_authorized": False}
     campaign._json(directory / "evidence.json", payload)
-    _save_record(path, record)
+    save_role_record(path, record)
     try:
         known_ids = {item.id for item in snapshot.evidence}
         traces.append({})
@@ -133,7 +127,7 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
         record["analysis"] = analysis
         for finding in analysis["findings"]:
             _check_citations(finding["evidence_ids"], known_ids, required=True)
-        _save_record(path, record)
+        save_role_record(path, record)
         traces.append({})
         decision = invoke_role("next_step_proposer", {"snapshot": payload, "analysis": analysis}, traces[-1])
         record["decision"] = decision
@@ -143,5 +137,5 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
         record["status"] = "ready_for_review"
     except (OSError, RuntimeError, ValueError) as error:
         record.update(status="rejected", error=str(error))
-    _save_record(path, record)
+    save_role_record(path, record)
     return path, record

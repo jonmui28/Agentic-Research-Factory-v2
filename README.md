@@ -22,6 +22,13 @@ The new repository contains a version pinned `research-factory.toml`, a
 `measurement.py` stub, and a generic schema 2 draft charter. Implement and
 check the measurement operation before approval. See [creating a problem](docs/creating_problem.md).
 
+Ask the intake, designer, and reviewer roles to draft the scientific design
+from a research request. Use the resulting design to prepare the charter.
+
+```powershell
+research-factory campaign design --request requests/request.md
+```
+
 Codex can draft that script from project-local directions and code:
 
 ```powershell

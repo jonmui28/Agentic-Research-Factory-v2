@@ -16,8 +16,10 @@ from .agents import create_plan, intake_agent, is_supported_experiment, validate
 from .approval import sha256_file, write_approval
 from . import generic_campaign
 from .measurement_draft import draft_measurement
+from .planning import draft_design, read_request
 from .plugins import available_problems
 from .proposals import campaign_evidence, propose, read_replay
+from .role_contracts import ResearchRequest
 from .runner import run_approved_plan
 from .scaffold import init_problem
 
@@ -254,6 +256,27 @@ def _proposal_command(args: argparse.Namespace) -> int:
     return 1
 
 
+def _design_command(args: argparse.Namespace) -> int:
+    if args.request is None:
+        root = _project_root(Path.cwd(), args.project_dir)
+        request = ResearchRequest(question=args.question, context="", constraints=[])
+    else:
+        request_path = args.request.expanduser().resolve()
+        root = _project_root(request_path, args.project_dir)
+        request = read_request(request_path)
+    path, record = draft_design(request, args.method, args.max_measurements, root)
+    result = {"record": str(path), "status": record["status"]}
+    if record["status"] == "rejected":
+        result["error"] = record["error"]
+        print(json.dumps(result, indent=2), file=sys.stderr)
+        return 1
+    result["open_questions"] = record["brief"]["open_questions"]
+    result["design"] = record["design"]
+    result["review"] = record["review"]
+    print(json.dumps(result, indent=2))
+    return 0 if record["status"] == "ready_for_review" else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="research-factory",
@@ -299,6 +322,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     campaign = commands.add_parser("campaign", help="Validate, approve, inspect, or run a bounded local pilot charter.")
     campaign_commands = campaign.add_subparsers(dest="campaign_command", required=True)
+    design = campaign_commands.add_parser("design", help="Draft and review an initial research design with Codex.")
+    design_source = design.add_mutually_exclusive_group(required=True)
+    design_source.add_argument("--request", type=Path, help="Markdown, text, or structured JSON research request.")
+    design_source.add_argument("--question", help="Research question and any context supplied inline.")
+    design.add_argument("--project-dir", type=Path, help="Project root for saving the design record.")
+    design.add_argument("--method", action="append", default=[], help="Available method name. Repeat for each method.")
+    design.add_argument("--max-measurements", type=int, help="Optional hard cap for the draft design.")
+    design.set_defaults(handler=_design_command)
     for command in ("validate", "approve", "status", "run", "stop"):
         subcommand = campaign_commands.add_parser(command)
         subcommand.add_argument("--charter", type=Path, required=True, help="Versioned charter JSON in the problem repo.")
