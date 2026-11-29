@@ -11,6 +11,7 @@ from pathlib import Path
 from research_factory import __version__
 from research_factory.approval import sha256_file
 from research_factory.generic_campaign import load_charter, run_campaign
+import research_factory.generic_campaign as generic_campaign
 
 
 class GenericCampaignTests(unittest.TestCase):
@@ -59,6 +60,7 @@ class GenericCampaignTests(unittest.TestCase):
                 "charter_id": "test-campaign", "charter_sha256": sha256_file(path),
                 "fingerprints": {"config": sha256_file(project / "research-factory.toml"),
                                  "measurement": sha256_file(project / "measurement.py"),
+                                 "framework_runner": sha256_file(Path(generic_campaign.__file__)),
                                  "initial_dataset": sha256_file(project / "initial.csv")},
                 "approved_at": "2026-11-29T00:00:00+00:00", "approved_by_local_account": "test"
             }), encoding="utf-8")
@@ -87,6 +89,7 @@ class GenericCampaignTests(unittest.TestCase):
                 "charter_id": "test-campaign", "charter_sha256": sha256_file(path),
                 "fingerprints": {"config": sha256_file(project / "research-factory.toml"),
                                  "measurement": sha256_file(project / "measurement.py"),
+                                 "framework_runner": sha256_file(Path(generic_campaign.__file__)),
                                  "initial_dataset": sha256_file(project / "initial.csv")}}), encoding="utf-8")
             with (project / "measurement.py").open("a", encoding="utf-8") as file:
                 file.write("\n# changed after approval\n")

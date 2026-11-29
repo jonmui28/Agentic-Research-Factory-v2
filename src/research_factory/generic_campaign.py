@@ -83,6 +83,9 @@ def load_charter(path: Path, project_root: Path) -> dict[str, Any]:
     timeout = _positive(measurement.get("timeout_seconds"), "measurement.timeout_seconds")
     if timeout > 3600:
         raise ValueError("Measurement timeout exceeds one hour.")
+    source_files = measurement.get("source_files", [])
+    if not isinstance(source_files, list) or not all(isinstance(item, str) and _inside(root, item).is_file() for item in source_files):
+        raise ValueError("Measurement source_files must name project-local files.")
     goal = charter.get("goal", {})
     if not isinstance(goal.get("question"), str) or not goal["question"].strip():
         raise ValueError("Goal question is required.")
@@ -159,7 +162,10 @@ def _state(root: Path, charter: dict[str, Any]) -> Path:
 def _fingerprints(root: Path, charter: dict[str, Any]) -> dict[str, str]:
     config = root / "research-factory.toml"
     measurement = tomllib.loads(config.read_text(encoding="utf-8"))["measurement"]
-    result = {"config": sha256_file(config), "measurement": sha256_file(_inside(root, measurement["command"][1]))}
+    result = {"config": sha256_file(config), "measurement": sha256_file(_inside(root, measurement["command"][1])),
+              "framework_runner": sha256_file(Path(__file__))}
+    for source in measurement.get("source_files", []):
+        result[f"source:{source}"] = sha256_file(_inside(root, source))
     if charter["initial_dataset"]:
         result["initial_dataset"] = sha256_file(_inside(root, charter["initial_dataset"]))
     return result

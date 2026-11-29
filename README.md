@@ -22,6 +22,14 @@ The new repository contains a version pinned `research-factory.toml`, a
 `measurement.py` stub, and a generic schema 2 draft charter. Implement and
 check the measurement operation before approval. See [creating a problem](docs/creating_problem.md).
 
+Codex can draft that script from project-local directions and code:
+
+```powershell
+research-factory measurement draft --instructions protocol.md --reference reference.py
+```
+
+This creates a reviewable draft and does not run a measurement.
+
 ## Run a campaign
 
 From a problem repository:

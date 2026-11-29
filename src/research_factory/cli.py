@@ -15,6 +15,7 @@ from . import __version__
 from .agents import create_plan, intake_agent, is_supported_experiment, validate_plan
 from .approval import sha256_file, write_approval
 from . import generic_campaign
+from .measurement_draft import draft_measurement
 from .plugins import available_problems
 from .runner import run_approved_plan
 from .scaffold import init_problem
@@ -189,6 +190,15 @@ def _init_problem_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _measurement_draft_command(args: argparse.Namespace) -> int:
+    root = _project_root(args.instructions, args.project_dir)
+    output = draft_measurement(root, args.instructions, args.reference)
+    print(f"Measurement draft saved: {output}")
+    print(f"Draft record: {root / 'measurement.draft.json'}")
+    print("Review and check the script against known measurements before charter approval.")
+    return 0
+
+
 def _campaign_command(args: argparse.Namespace) -> int:
     charter_path = args.charter.expanduser().resolve()
     project_root = _project_root(charter_path, args.project_dir)
@@ -251,6 +261,14 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--experiment-id", help="Unique experiment ID; defaults to <name>-experiment.")
     init.add_argument("--factory-dir", type=Path, help="Factory checkout to include in a multi-root .code-workspace file.")
     init.set_defaults(handler=_init_problem_command)
+
+    measurement = commands.add_parser("measurement", help="Draft a measurement adapter from project directions.")
+    measurement_commands = measurement.add_subparsers(dest="measurement_command", required=True)
+    draft = measurement_commands.add_parser("draft", help="Ask Codex to draft measurement.py without running it.")
+    draft.add_argument("--instructions", type=Path, required=True, help="Project-local Markdown or text directions.")
+    draft.add_argument("--reference", type=Path, action="append", default=[], help="Optional project-local text or code reference; repeatable.")
+    draft.add_argument("--project-dir", type=Path, help="Problem repo root; defaults to the directions' Git repo.")
+    draft.set_defaults(handler=_measurement_draft_command)
 
     campaign = commands.add_parser("campaign", help="Validate, approve, inspect, or run a bounded local pilot charter.")
     campaign_commands = campaign.add_subparsers(dest="campaign_command", required=True)

@@ -41,7 +41,11 @@ The project config contains an argv command with no shell expansion:
 [measurement]
 command = ["{python}", "measurement.py", "{request}", "{response}"]
 timeout_seconds = 60
+source_files = []
 ```
+
+List any other project-local files imported or read by the script under
+`source_files` so their hashes are included in the approval record.
 
 The runner calls this command once per approved measurement. The request is:
 
@@ -67,6 +71,19 @@ and validate it with known points. The approved script hash is pinned, so
 changing it requires a new charter approval. For a real instrument, the
 script can call an approved external interface in a future authority profile;
 the current profile authorizes local execution only.
+
+For text directions and reference code already copied into the problem repo,
+the optional Codex authoring command drafts the script without executing it:
+
+```powershell
+research-factory measurement draft --instructions protocol.md --reference reference.py
+```
+
+It replaces only the untouched scaffold stub and saves
+`measurement.draft.json` with source hashes, rationale, and assumptions. It
+requires an installed, authenticated Codex CLI. Review both files and run a
+known-point check before charter approval. For PDFs or other formats, extract
+the relevant reference material into a project text file first.
 
 ## Define one generic campaign
 

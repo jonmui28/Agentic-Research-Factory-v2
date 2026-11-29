@@ -17,6 +17,10 @@ schema 2 charters and measurement scripts; their earlier plugin code and
 schema 1 charters remain as historical material. The new campaigns are not
 approved or run.
 
+The optional `measurement draft` command uses Codex to turn project-local
+text directions and reference code into a reviewable measurement script. It
+does not execute that script or approve a charter.
+
 The generic policies are seeded random search, Gaussian process expected
 improvement, and Codex structured decisions. The Gaussian process adapts its
 proposal to measured objective values. Codex can reason over the accumulated
