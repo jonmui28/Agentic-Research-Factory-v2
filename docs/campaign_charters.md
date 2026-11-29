@@ -16,7 +16,7 @@ The approval record pins SHA-256 hashes of the charter, project config,
 measurement script, and initial CSV. No campaign measurement runs without
 that record. Each completed measurement has an event entry, local evidence,
 and an MLflow run. An invalid result or failed command halts the campaign.
-The record also pins the framework runner source and any additional
+The record also pins the framework runner and tracking source and any additional
 project-local files declared in `measurement.source_files`.
 
 Enable `authority.github_writes` before approval to publish the campaign

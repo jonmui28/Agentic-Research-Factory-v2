@@ -70,6 +70,10 @@ Each problem can publish an issue labeled `experiment` in its own GitHub
 repository, with links to the recorded MLflow results. See the
 [experiment tracking guide](docs/experiment_tracking.md) for setup and retries.
 
+Start the shared MLflow service once with `research-factory tracking serve`
+before running P0, P1, or any newly scaffolded problem. Each problem gets
+its own experiment in the shared UI at `http://127.0.0.1:5002`.
+
 The older `plan`, `approve`, `run`, and `plugins` commands are retained for
 historical exact-plan experiments. New problems should use schema 2 campaigns.
 SSH execution is a future adapter.

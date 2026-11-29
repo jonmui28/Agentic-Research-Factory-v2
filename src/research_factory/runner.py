@@ -124,6 +124,7 @@ def run_approved_plan(
             (run_dir / "report.md").write_text(report, encoding="utf-8")
             manifest = {
                 "run_id": run_id,
+                "mlflow_tracking_uri": tracked.remote_uri,
                 "plan_id": plan["plan_id"],
                 "plan_sha256": approval["plan_sha256"],
                 "approved_at": approval["approved_at"],
@@ -188,6 +189,7 @@ def run_approved_plan(
             else:
                 manifest = {
                     "run_id": run_id,
+                    "mlflow_tracking_uri": tracked.remote_uri,
                     "plan_id": plan["plan_id"],
                     "plan_sha256": approval["plan_sha256"],
                     "approved_at": approval["approved_at"],

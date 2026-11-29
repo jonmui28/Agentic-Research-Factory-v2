@@ -7,7 +7,7 @@ GitHub CLI with an account that can create issues and labels in that repo.
 ```toml
 [experiment_tracking]
 repository = "owner/problem-repo"
-mlflow_url = "http://127.0.0.1:5000"
+mlflow_url = "http://127.0.0.1:5002"
 ```
 
 For a schema 2 campaign, set `authority.github_writes` to `true` before
@@ -24,22 +24,38 @@ Add manual notes as issue comments or outside the managed section of the
 issue body. Only run summaries and links go to GitHub. Source code, raw data,
 and artifacts stay in the problem's local records and MLflow.
 
-## Open MLflow
+## Start the shared MLflow server
 
-Set `mlflow_url` to the UI serving that problem's tracking database. With the
-configured Conda environment active, run the following from the problem
-directory after the first run creates `mlflow/tracking.db`.
+P0, P1, and newly scaffolded problems use one MLflow server. With the Conda
+environment active, run this once in a terminal before measurements and keep
+it running while you work.
 
 ```powershell
-mlflow server --backend-store-uri sqlite:///mlflow/tracking.db --host 127.0.0.1 --port 5000
+research-factory tracking serve
 ```
 
-Use a separate port for each problem UI you run simultaneously and put that
-port in the problem configuration. The P0 and P1 drafts use ports 5000 and
-5001 respectively. Links with a loopback address work on the
-machine hosting that UI while it is running. For collaborators to open the
-links remotely, set the URL to a shared UI serving the same tracking data.
-The factory continues recording locally to each problem's database.
+The command serves the API and UI at `http://127.0.0.1:5002`. It stores the
+shared SQLite database and artifacts under `~/.research-factory/mlflow`.
+Use the same `--store-dir` whenever you restart if you override that location.
+
+Use the same tracking URL in every participating problem's
+`research-factory.toml` and choose a unique experiment name for each problem.
+
+```toml
+[mlflow]
+tracking_uri = "http://127.0.0.1:5002"
+experiment_name = "P0"
+```
+
+Each problem's runs appear under its experiment name and carry `problem_id`
+and `campaign_id` tags. Set `experiment_tracking.mlflow_url` to the UI that
+serves the same data. Loopback links work on the machine running the server.
+The factory checks that the shared server responds before taking measurements.
+
+Projects without an `[mlflow]` section retain local SQLite tracking. Results
+from before the switch remain in their original databases. Open an old store
+from its problem directory with `mlflow server --backend-store-uri sqlite:///mlflow/tracking.db --host 127.0.0.1 --port <old-port>`.
+Switching stores does not copy or republish older results.
 
 ## Retry or publish an existing result
 

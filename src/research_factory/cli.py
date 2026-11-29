@@ -23,6 +23,7 @@ from .proposals import campaign_evidence, propose, read_replay
 from .role_contracts import ResearchRequest
 from .runner import run_approved_plan
 from .scaffold import init_problem
+from .tracking import DEFAULT_PORT, DEFAULT_STORE, project_tracking, serve_tracking
 
 
 def _project_root(path: Path, override: Path | None = None) -> Path:
@@ -172,7 +173,11 @@ def _run_command(args: argparse.Namespace) -> int:
     run_dir = run_approved_plan(plan_path, plan, project_root)
     print(f"Experiment finished. MLflow run ID: {run_dir.name}")
     print(f"Local results: {run_dir}")
-    print(f"MLflow tracking database: {project_root / 'mlflow' / 'tracking.db'}")
+    shared = project_tracking(project_root)
+    if shared:
+        print(f"MLflow tracking server: {shared.uri} | experiment: {shared.experiment_name}")
+    else:
+        print(f"MLflow tracking database: {project_root / 'mlflow' / 'tracking.db'}")
     if tracking is not None:
         issue = _publish_after_run(lambda: publish_run(project_root, tracking, run_dir.name))
         if issue:
@@ -358,6 +363,14 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--run-id", help="Finished exact-plan MLflow run ID.")
     publish.add_argument("--project-dir", type=Path, help="Research project root.")
     publish.set_defaults(handler=_experiment_publish_command)
+
+    tracking = commands.add_parser("tracking", help="Manage the shared MLflow server.")
+    tracking_commands = tracking.add_subparsers(dest="tracking_command", required=True)
+    serve = tracking_commands.add_parser("serve", help="Start one local MLflow UI and tracking server.")
+    serve.add_argument("--store-dir", type=Path, default=DEFAULT_STORE,
+                       help=f"Shared database and artifact directory (default: {DEFAULT_STORE}).")
+    serve.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Local port (default: {DEFAULT_PORT}).")
+    serve.set_defaults(handler=lambda args: serve_tracking(args.store_dir, args.port))
 
     init = commands.add_parser("init-problem", help="Create a version-pinned problem Git repository from the bundled template.")
     init.add_argument("name", help="Project folder name, for example P3.")

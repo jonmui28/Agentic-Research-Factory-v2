@@ -38,8 +38,6 @@ def campaign_evidence(charter_path: Path, root: Path, actions_path: Path | None)
     digest = sha256_file(charter_path)
     events = campaign._events(root, charter)
     completed = [event for event in events if event.get("type") == "completed"]
-    if completed and not (root / "mlflow" / "tracking.db").is_file():
-        raise ValueError("Campaign tracking database is missing.")
     rows = campaign._history(root, charter, events)
     initial_count = len(rows) - len(completed)
     items = [

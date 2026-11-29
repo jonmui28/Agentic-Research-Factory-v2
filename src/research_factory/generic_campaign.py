@@ -18,6 +18,7 @@ from typing import Any
 
 from . import __version__
 from .approval import sha256_file
+from . import tracking
 
 
 def _now() -> str:
@@ -68,6 +69,7 @@ def load_charter(path: Path, project_root: Path) -> dict[str, Any]:
         raise ValueError("Invalid experiment ID.")
     config_path = root / "research-factory.toml"
     config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    tracking.shared_settings(config)
     project = config.get("project", {})
     if project.get("experiment_id") != charter.get("experiment_id") or project.get("framework_version") != __version__:
         raise ValueError("Project experiment or framework pin differs from charter.")
@@ -164,7 +166,8 @@ def _fingerprints(root: Path, charter: dict[str, Any]) -> dict[str, str]:
     config = root / "research-factory.toml"
     measurement = tomllib.loads(config.read_text(encoding="utf-8"))["measurement"]
     result = {"config": sha256_file(config), "measurement": sha256_file(_inside(root, measurement["command"][1])),
-              "framework_runner": sha256_file(Path(__file__))}
+              "framework_runner": sha256_file(Path(__file__)),
+              "framework_tracking": sha256_file(Path(tracking.__file__))}
     for source in measurement.get("source_files", []):
         result[f"source:{source}"] = sha256_file(_inside(root, source))
     if charter["initial_dataset"]:
@@ -224,6 +227,7 @@ def _history(root: Path, charter: dict[str, Any], events: list[dict[str, Any]]) 
     finished = [e["step"] for e in events if e.get("type") in {"completed", "failed"}]
     if len(started) != len(set(started)) or len(finished) != len(set(finished)):
         raise ValueError("Campaign ledger has duplicate step events.")
+    clients = {}
     for event in events:
         if event.get("type") != "completed":
             continue
@@ -236,9 +240,10 @@ def _history(root: Path, charter: dict[str, Any], events: list[dict[str, Any]]) 
         _check_inputs(row["inputs"], charter)
         for key in charter["observations"]:
             _number(row["observations"][key], key)
-        import mlflow
-        mlflow.set_tracking_uri(f"sqlite:///{(root / 'mlflow' / 'tracking.db').resolve().as_posix()}")
-        tracked = mlflow.get_run(event["mlflow_run_id"])
+        uri = event.get("mlflow_tracking_uri")
+        if uri not in clients:
+            clients[uri] = tracking.recorded_client(root, uri)
+        tracked = tracking.get_run(clients[uri], event["mlflow_run_id"])
         if tracked.info.status != "FINISHED" or tracked.data.tags.get("result_sha256") != event["result_sha256"]:
             raise ValueError("MLflow result differs from local campaign evidence.")
         rows.append(row)
@@ -353,6 +358,7 @@ def run_campaign(path: Path, root: Path, max_steps: int) -> dict[str, Any]:
         raise ValueError("Campaign has an active or unreconciled lock.") from error
     try:
         approval = _approval(path, root, charter)
+        experiment = None
         for _ in range(max_steps):
             _approval(path, root, charter)
             status = campaign_status(path, root)
@@ -368,6 +374,8 @@ def run_campaign(path: Path, root: Path, max_steps: int) -> dict[str, Any]:
                 _append(root, charter, {"type": "decision_stop", "step": step,
                                         "decision_sha256": sha256_file(work / "decision.json")})
                 break
+            if experiment is None:
+                experiment = tracking.prepare_tracking(root, charter["experiment_id"])
             request = {"schema_version": 1, "measurement_id": f"{charter['charter_id']}:{step}",
                        "inputs": decision["inputs"]}
             _json(work / "request.json", request)
@@ -390,33 +398,23 @@ def run_campaign(path: Path, root: Path, max_steps: int) -> dict[str, Any]:
                 row = {"inputs": request["inputs"], "observations": observations, "source": "measured",
                        "measurement_id": request["measurement_id"]}
                 _json(work / "result.json", row)
-                import mlflow
-                mlflow.set_tracking_uri(f"sqlite:///{(root / 'mlflow' / 'tracking.db').resolve().as_posix()}")
-                experiment_name = charter["experiment_id"] + "-schema2"
-                artifact_uri = (root / "mlflow" / "artifacts" / experiment_name).resolve().as_uri()
-                existing = mlflow.get_experiment_by_name(experiment_name)
-                if existing is None:
-                    mlflow.create_experiment(experiment_name, artifact_location=artifact_uri)
-                elif existing.artifact_location != artifact_uri:
-                    raise ValueError("MLflow experiment artifact location differs from this project.")
-                mlflow.set_experiment(experiment_name)
-                with mlflow.start_run(run_name=request["measurement_id"]) as run:
-                    for key, value in request["inputs"].items():
-                        mlflow.log_param(key, value)
-                    for key, value in observations.items():
-                        mlflow.log_metric(key, value)
-                    mlflow.set_tags({"charter_id": charter["charter_id"], "charter_sha256": approval["charter_sha256"],
-                                     "result_sha256": sha256_file(work / "result.json"), "step": str(step)})
+                result_digest = sha256_file(work / "result.json")
+                with experiment.run(request["measurement_id"], {
+                    "campaign_id": charter["charter_id"], "charter_id": charter["charter_id"],
+                    "experiment_id": charter["experiment_id"], "charter_sha256": approval["charter_sha256"],
+                    "result_sha256": result_digest, "step": str(step),
+                }) as run:
+                    run.log_parameters(request["inputs"])
+                    run.log_metrics(observations)
                     for artifact in ("request.json", "response.json", "result.json", "decision.json", "stdout.log", "stderr.log"):
-                        mlflow.log_artifact(str(work / artifact))
+                        run.log_artifact(work / artifact)
                     for artifact in ("evidence.json", "prompt.txt", "decision.log", "decision.stdout.log"):
                         if (work / artifact).is_file():
-                            mlflow.log_artifact(str(work / artifact))
+                            run.log_artifact(work / artifact)
                     if charter["initial_dataset"]:
-                        mlflow.log_artifact(str(_inside(root, charter["initial_dataset"])), artifact_path="initial_data")
-                    run_id = run.info.run_id
-                _append(root, charter, {"type": "completed", "step": step, "mlflow_run_id": run_id,
-                                        "result_sha256": sha256_file(work / "result.json")})
+                        run.log_artifact(_inside(root, charter["initial_dataset"]), artifact_path="initial_data")
+                _append(root, charter, {"type": "completed", "step": step, "mlflow_run_id": run.run_id,
+                                        "mlflow_tracking_uri": run.remote_uri, "result_sha256": result_digest})
             except Exception as error:
                 _append(root, charter, {"type": "failed", "step": step, "error": f"{type(error).__name__}: {error}"})
                 raise

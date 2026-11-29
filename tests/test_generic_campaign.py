@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from research_factory import __version__
+from research_factory import __version__, tracking
 from research_factory.approval import sha256_file
 from research_factory.cli import build_parser
 from research_factory.generic_campaign import load_charter, run_campaign
@@ -92,6 +92,7 @@ class GenericCampaignTests(unittest.TestCase):
                 "fingerprints": {"config": sha256_file(project / "research-factory.toml"),
                                  "measurement": sha256_file(project / "measurement.py"),
                                  "framework_runner": sha256_file(Path(generic_campaign.__file__)),
+                                 "framework_tracking": sha256_file(Path(tracking.__file__)),
                                  "initial_dataset": sha256_file(project / "initial.csv")},
                 "approved_at": "2026-11-29T00:00:00+00:00", "approved_by_local_account": "test"
             }), encoding="utf-8")
@@ -144,12 +145,32 @@ with patch("research_factory.experiment_tracking._publish", side_effect=fake_iss
                 "fingerprints": {"config": sha256_file(project / "research-factory.toml"),
                                  "measurement": sha256_file(project / "measurement.py"),
                                  "framework_runner": sha256_file(Path(generic_campaign.__file__)),
+                                 "framework_tracking": sha256_file(Path(tracking.__file__)),
                                  "initial_dataset": sha256_file(project / "initial.csv")}}), encoding="utf-8")
             with (project / "measurement.py").open("a", encoding="utf-8") as file:
                 file.write("\n# changed after approval\n")
             with self.assertRaisesRegex(ValueError, "changed"):
                 run_campaign(path, project, 1)
             self.assertFalse((project / "mlflow").exists())
+
+    def test_unavailable_shared_store_does_not_start_measurement_or_fall_back(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = self._project(Path(temp))
+            project = path.parents[1]
+            with (project / "research-factory.toml").open("a", encoding="utf-8") as config:
+                config.write('\n[mlflow]\ntracking_uri = "http://127.0.0.1:5002"\nexperiment_name = "Test"\n')
+            charter = load_charter(path, project)
+            state = generic_campaign._state(project, charter)
+            state.mkdir(parents=True)
+            (state / "charter.approval.json").write_text(json.dumps({
+                "charter_id": charter["charter_id"], "charter_sha256": sha256_file(path),
+                "fingerprints": generic_campaign._fingerprints(project, charter),
+            }), encoding="utf-8")
+            with patch("research_factory.tracking.urlopen", side_effect=ConnectionRefusedError):
+                with self.assertRaisesRegex(RuntimeError, "Shared MLflow is unavailable"):
+                    run_campaign(path, project, 1)
+            self.assertFalse((project / "mlflow").exists())
+            self.assertFalse((state / "events.jsonl").exists())
 
 
 if __name__ == "__main__":

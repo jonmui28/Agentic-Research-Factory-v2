@@ -125,5 +125,7 @@ Validation and status do not run a measurement. Approval asks for an exact
 phrase containing the charter hash. It pins the charter, project config,
 measurement code, and initial CSV. Each run invocation can be limited with
 `--max-steps`; the campaign stops at the approved budget or a policy stop.
-Results live in the problem repo's ignored `runs/` and `mlflow/` directories.
+Local result files live in the problem repo's ignored `runs/` directory.
+New problems record metrics and artifacts under their own experiment on the
+[shared MLflow server](experiment_tracking.md).
 Git commits and issues document methods and changes between campaigns.

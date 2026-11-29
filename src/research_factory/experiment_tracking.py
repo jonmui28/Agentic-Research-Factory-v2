@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from . import generic_campaign as campaign
 from .approval import sha256_file
+from .tracking import get_run, project_tracking, recorded_client
 
 
 LABEL = "experiment"
@@ -148,24 +149,25 @@ def _publish(root: Path, config: ExperimentTracking, state: Path, key: str, titl
     return receipt["url"]
 
 
-def _client(root: Path):
-    from mlflow import MlflowClient
+def _client(root: Path, remote_uri: str | None):
+    return recorded_client(root, remote_uri)
 
-    database = root / "mlflow" / "tracking.db"
-    if not database.is_file():
-        raise ValueError("The project's MLflow database is missing.")
-    return MlflowClient(tracking_uri=f"sqlite:///{database.resolve().as_posix()}")
+
+def _link_config(root: Path, config: ExperimentTracking, remote_uri: str | None) -> ExperimentTracking:
+    shared = project_tracking(root)
+    if remote_uri is None:
+        if shared:
+            raise ValueError("This run belongs to the old project-local MLflow database, not the shared UI.")
+        return config
+    if shared and shared.uri == remote_uri:
+        return config
+    return ExperimentTracking(config.repository, remote_uri)
 
 
 def _run_link(client, config: ExperimentTracking, run_id: str, expected_tags: dict[str, str]) -> tuple[str, str]:
-    from mlflow.exceptions import MlflowException
-
     if not isinstance(run_id, str) or not re.fullmatch(_RUN_ID, run_id):
         raise ValueError("Expected a recorded MLflow run ID.")
-    try:
-        run = client.get_run(run_id)
-    except MlflowException as error:
-        raise RuntimeError(f"Cannot retrieve MLflow run {run_id}: {error}") from error
+    run = get_run(client, run_id)
     if run.info.status != "FINISHED" or any(run.data.tags.get(key) != value for key, value in expected_tags.items()):
         raise ValueError(f"MLflow run {run_id} does not match the completed experiment record.")
     experiment_url = f"{config.mlflow_url}/#/experiments/{int(run.info.experiment_id)}"
@@ -174,7 +176,7 @@ def _run_link(client, config: ExperimentTracking, run_id: str, expected_tags: di
 
 def _access_note(config: ExperimentTracking) -> str:
     if urlsplit(config.mlflow_url).hostname in {"localhost", "127.0.0.1", "::1"}:
-        return "\nThe MLflow links open on the machine serving this problem's local tracking database.\n"
+        return "\nThe MLflow links open on the machine running the MLflow server.\n"
     return ""
 
 
@@ -186,13 +188,15 @@ def publish_run(root: Path, config: ExperimentTracking, run_id: str) -> str:
     if manifest.get("run_id") != run_id or manifest.get("status") != "FINISHED":
         raise ValueError("The run manifest does not identify a finished run.")
     with _publication_lock(state / "github-experiment.lock"):
-        _, link = _run_link(_client(root), config, run_id, {"plan_id": manifest["plan_id"]})
+        uri = manifest.get("mlflow_tracking_uri")
+        link_config = _link_config(root, config, uri)
+        _, link = _run_link(_client(root, uri), link_config, run_id, {"plan_id": manifest["plan_id"]})
         body = (f"Experiment `{manifest['experiment_id']}`, plan `{manifest['plan_id']}`, "
                 f"iteration {manifest.get('iteration', 1)}.\n\n"
                 f"- MLflow run {link}\n"
                 f"- Parameters `{json.dumps(manifest['parameters'], sort_keys=True)}`\n"
                 f"- Metrics `{json.dumps(manifest['metrics'], sort_keys=True)}`\n"
-                + _access_note(config))
+                + _access_note(link_config))
         return _publish(root, config, state, f"run:{run_id}", f"[Experiment] {manifest['plan_id']}", body)
 
 
@@ -211,7 +215,12 @@ def publish_campaign(path: Path, root: Path, config: ExperimentTracking, *, hist
         if campaign._events(root, charter) != events:
             raise RuntimeError("Campaign results changed during publication. Retry to publish a fresh summary.")
         completed = [event for event in events if event["type"] == "completed"]
-        client = _client(root)
+        uris = {event.get("mlflow_tracking_uri") for event in completed}
+        if len(uris) != 1:
+            raise ValueError("This campaign has runs in multiple MLflow stores.")
+        uri = uris.pop()
+        link_config = _link_config(root, config, uri)
+        client = _client(root, uri)
         objective = charter["goal"]["objective"]
         body = (f"Campaign `{charter['charter_id']}` for `{charter['experiment_id']}`.\n\n"
                 f"- Status `{status['status']}`\n"
@@ -222,13 +231,13 @@ def publish_campaign(path: Path, root: Path, config: ExperimentTracking, *, hist
         links = []
         experiment = ""
         for event in completed[-100:]:
-            experiment, link = _run_link(client, config, event["mlflow_run_id"],
+            experiment, link = _run_link(client, link_config, event["mlflow_run_id"],
                                          {"charter_id": charter["charter_id"], "charter_sha256": charter_digest,
                                           "result_sha256": event["result_sha256"]})
             links.append(f"- Measurement {event['step']}: {link}")
         body += f"[MLflow experiment]({experiment})\n\n" + "\n".join(links) + "\n"
         if len(completed) > len(links):
             body += "\nEarlier measurements are available from the MLflow experiment link.\n"
-        body += _access_note(config)
+        body += _access_note(link_config)
         return _publish(root, config, state, f"campaign:{charter['charter_id']}",
                         f"[Experiment] {charter['charter_id']}", body)
