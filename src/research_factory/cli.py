@@ -314,13 +314,15 @@ def _design_command(args: argparse.Namespace) -> int:
         request_path = args.request.expanduser().resolve()
         root = _project_root(request_path, args.project_dir)
         request = read_request(request_path)
-    path, record = draft_design(request, args.method, args.max_measurements, root)
-    result = {"record": str(path), "status": record["status"]}
+    path, record = draft_design(request, args.method, args.max_measurements, root, max_iterations=args.max_iterations)
+    result = {"record": str(path), "status": record["status"],
+              "completed_iterations": sum("review" in entry for entry in record["iterations"]),
+              "max_iterations": record["max_iterations"]}
     if record["status"] == "rejected":
         result["error"] = record["error"]
         print(json.dumps(result, indent=2), file=sys.stderr)
         return 1
-    result["open_questions"] = record["brief"]["open_questions"]
+    result["open_questions"] = record["review"]["unresolved_questions"]
     result["design"] = record["design"]
     result["review"] = record["review"]
     print(json.dumps(result, indent=2))
@@ -396,6 +398,8 @@ def build_parser() -> argparse.ArgumentParser:
     design.add_argument("--project-dir", type=Path, help="Project root for saving the design record.")
     design.add_argument("--method", action="append", default=[], help="Available method name. Repeat for each method.")
     design.add_argument("--max-measurements", type=int, help="Optional hard cap for the draft design.")
+    design.add_argument("--max-iterations", type=int, default=1,
+                        help="Maximum designer and reviewer passes including the first pass (default: 1).")
     design.set_defaults(handler=_design_command)
     for command in ("validate", "approve", "status", "run", "stop"):
         subcommand = campaign_commands.add_parser(command)

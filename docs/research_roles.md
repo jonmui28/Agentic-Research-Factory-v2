@@ -44,6 +44,13 @@ records under `plans/_designs/<design-id>/design.json`. Review the design,
 answer any open questions, and use it to prepare a schema 2 charter. Approval
 and measurement execution use the charter commands.
 
+Add `--max-iterations 3` to allow up to three designer and reviewer passes,
+including the first. When the review requests revisions, the next pass gives
+the designer the full review and the previous draft. The loop stops when the
+reviewer accepts a draft, identifies a question that needs the researcher, or
+reaches the limit. The design record keeps the draft and review from every
+pass. The iteration limit governs planning calls and uses zero measurements.
+
 | Exit code | Result |
 | --- | --- |
 | 0 | Draft ready for your review |

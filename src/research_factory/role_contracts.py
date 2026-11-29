@@ -22,11 +22,6 @@ class ResearchBrief(Contract):
     open_questions: list[str]
 
 
-class DesignInput(Contract):
-    brief: ResearchBrief
-    available_methods: list[str]
-
-
 class DraftDesign(Contract):
     methods: list[str]
     controls: list[str]
@@ -35,15 +30,28 @@ class DraftDesign(Contract):
     stopping_rule: str
 
 
-class ReviewInput(Contract):
-    brief: ResearchBrief
-    design: DraftDesign
-
-
 class Review(Contract):
     verdict: Literal["ready", "revise"]
     findings: list[str]
     requested_changes: list[str]
+    unresolved_questions: list[str]
+
+
+class DesignRevision(Contract):
+    previous_design: DraftDesign
+    previous_review: Review
+
+
+class DesignInput(Contract):
+    brief: ResearchBrief
+    available_methods: list[str]
+    revision: DesignRevision | None
+
+
+class ReviewInput(Contract):
+    brief: ResearchBrief
+    design: DraftDesign
+    previous_review: Review | None
 
 
 class Source(Contract):
@@ -113,10 +121,10 @@ class Decision(Contract):
 SCHEMAS: dict[str, type[Contract]] = {
     "research-request.v1": ResearchRequest,
     "research-brief.v1": ResearchBrief,
-    "design-input.v1": DesignInput,
+    "design-input.v2": DesignInput,
     "draft-design.v1": DraftDesign,
-    "design-review-input.v1": ReviewInput,
-    "design-review.v1": Review,
+    "design-review-input.v2": ReviewInput,
+    "design-review.v2": Review,
     "measurement-directions.v1": MeasurementDirections,
     "measurement-draft.v1": MeasurementDraft,
     "research-evidence.v1": Evidence,
@@ -127,8 +135,8 @@ SCHEMAS: dict[str, type[Contract]] = {
 
 ROLE_CONTRACTS = {
     "research_intake": ("research-request.v1", "research-brief.v1"),
-    "experimental_designer": ("design-input.v1", "draft-design.v1"),
-    "plan_reviewer": ("design-review-input.v1", "design-review.v1"),
+    "experimental_designer": ("design-input.v2", "draft-design.v1"),
+    "plan_reviewer": ("design-review-input.v2", "design-review.v2"),
     "measurement_integrator": ("measurement-directions.v1", "measurement-draft.v1"),
     "results_analyst": ("research-evidence.v1", "research-analysis.v1"),
     "next_step_proposer": ("proposal-input.v1", "experiment-proposal.v1"),

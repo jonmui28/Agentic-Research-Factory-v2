@@ -20,11 +20,28 @@ def read_request(path: Path) -> ResearchRequest:
     return ResearchRequest(question=content, context="", constraints=[])
 
 
+def _validate_design(design: dict, methods: list[str], max_measurements: int | None) -> None:
+    chosen_methods = design["methods"]
+    if not chosen_methods or any(not value.strip() for value in chosen_methods):
+        raise ValueError("Draft design must identify at least one method.")
+    if len(chosen_methods) != len(set(chosen_methods)):
+        raise ValueError("Draft design methods must be unique.")
+    if methods and not set(chosen_methods) <= set(methods):
+        raise ValueError("Draft design selected a method outside the supplied list.")
+    if not design["primary_metric"].strip() or not design["stopping_rule"].strip():
+        raise ValueError("Draft design needs a primary metric and stopping rule.")
+    budget = design["measurement_budget"]
+    if budget < 1 or (max_measurements is not None and budget > max_measurements):
+        raise ValueError("Draft design measurement budget is outside the requested limits.")
+
+
 def draft_design(
     request: ResearchRequest,
     available_methods: list[str],
     max_measurements: int | None,
     project_root: Path,
+    *,
+    max_iterations: int = 1,
 ) -> tuple[Path, dict]:
     if not request.question.strip() or any(not value.strip() for value in request.constraints):
         raise ValueError("The research question and supplied constraints must be nonempty.")
@@ -33,6 +50,8 @@ def draft_design(
         raise ValueError("Available methods must be nonempty and unique.")
     if max_measurements is not None and max_measurements < 1:
         raise ValueError("--max-measurements must be positive.")
+    if max_iterations < 1:
+        raise ValueError("--max-iterations must be positive.")
 
     request_payload = request.model_dump(mode="json")
     supplied_constraints = list(request.constraints)
@@ -44,8 +63,9 @@ def draft_design(
     directory.mkdir(parents=True)
     path = directory / "design.json"
     traces: list[dict] = []
+    iterations: list[dict] = []
     record = {
-        "schema_version": 1,
+        "schema_version": 2,
         "design_id": design_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "status": "pending",
@@ -53,11 +73,13 @@ def draft_design(
         "request": request_payload,
         "available_methods": methods,
         "max_measurements": max_measurements,
+        "max_iterations": max_iterations,
+        "iterations": iterations,
         "invocations": traces,
     }
 
-    def run_role(role_id: str, payload: dict) -> dict:
-        traces.append({})
+    def run_role(role_id: str, payload: dict, iteration: int | None = None) -> dict:
+        traces.append({"iteration": iteration})
         try:
             return invoke_role(role_id, payload, traces[-1])
         finally:
@@ -71,30 +93,34 @@ def draft_design(
             raise ValueError("Research intake returned an empty question.")
         brief["constraints"] = list(dict.fromkeys([*supplied_constraints, *brief["constraints"]]))
 
-        design = run_role("experimental_designer", {"brief": brief, "available_methods": methods})
-        record["design"] = design
-        chosen_methods = design["methods"]
-        if not chosen_methods or any(not value.strip() for value in chosen_methods):
-            raise ValueError("Draft design must identify at least one method.")
-        if len(chosen_methods) != len(set(chosen_methods)):
-            raise ValueError("Draft design methods must be unique.")
-        if methods and not set(chosen_methods) <= set(methods):
-            raise ValueError("Draft design selected a method outside the supplied list.")
-        if not design["primary_metric"].strip() or not design["stopping_rule"].strip():
-            raise ValueError("Draft design needs a primary metric and stopping rule.")
-        budget = design["measurement_budget"]
-        if budget < 1 or (max_measurements is not None and budget > max_measurements):
-            raise ValueError("Draft design measurement budget is outside the requested limits.")
-
-        review = run_role("plan_reviewer", {"brief": brief, "design": design})
-        record["review"] = review
-        if review["verdict"] == "revise" or review["requested_changes"]:
-            record["status"] = "needs_revision"
-        elif brief["open_questions"]:
-            record["status"] = "needs_clarification"
-        else:
-            record["status"] = "ready_for_review"
+        revision = None
+        for number in range(1, max_iterations + 1):
+            entry = {"number": number, "status": "pending"}
+            iterations.append(entry)
+            design = run_role("experimental_designer", {
+                "brief": brief, "available_methods": methods, "revision": revision,
+            }, number)
+            entry["design"] = design
+            _validate_design(design, methods, max_measurements)
+            review = run_role("plan_reviewer", {
+                "brief": brief, "design": design,
+                "previous_review": revision["previous_review"] if revision else None,
+            }, number)
+            if review["unresolved_questions"]:
+                status = "needs_clarification"
+            elif review["verdict"] == "revise" or review["requested_changes"]:
+                status = "needs_revision"
+            else:
+                status = "ready_for_review"
+            entry.update(review=review, status=status)
+            record.update(design=design, review=review, status=status)
+            save_role_record(path, record)
+            if status != "needs_revision":
+                break
+            revision = {"previous_design": design, "previous_review": review}
     except (OSError, ValueError, RuntimeError) as error:
+        if iterations and iterations[-1]["status"] == "pending":
+            iterations[-1].update(status="rejected", error=str(error))
         record.update(status="rejected", error=str(error))
     save_role_record(path, record)
     return path, record

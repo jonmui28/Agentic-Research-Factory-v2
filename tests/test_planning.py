@@ -19,13 +19,15 @@ BRIEF = {"question": "Which method reaches the target in fewer measurements?",
 DESIGN = {"methods": ["grid", "random"], "controls": ["Equal measurement budgets and starting bounds."],
           "primary_metric": "Measurements to target", "measurement_budget": 12,
           "stopping_rule": "Stop each arm after reaching the target or spending six measurements."}
-REVIEW = {"verdict": "ready", "findings": ["The methods use equal budgets."], "requested_changes": []}
+REVIEW = {"verdict": "ready", "findings": ["The methods use equal budgets."],
+          "requested_changes": [], "unresolved_questions": []}
 
 
 class PlanningTests(unittest.TestCase):
     def test_cli_passes_data_through_all_three_role_contracts(self):
         roles = ["research_intake", "experimental_designer", "plan_reviewer"]
-        responses = iter(zip(roles, [BRIEF, DESIGN, REVIEW], strict=True))
+        intake = {**BRIEF, "open_questions": ["How many measurements does each arm get?"]}
+        responses = iter(zip(roles, [intake, DESIGN, REVIEW], strict=True))
         packets = []
 
         def fake_codex(argv, **kwargs):
@@ -55,10 +57,12 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual([item["id"] for item in record["invocations"]], roles)
             self.assertEqual(record["status"], "ready_for_review")
             self.assertFalse(record["execution_authorized"])
+            self.assertEqual(record["brief"]["open_questions"], intake["open_questions"])
             self.assertEqual(packets[0]["context"], "Synthetic example")
             self.assertEqual(packets[1]["brief"]["constraints"],
                              ["No external services.", "Use at most 12 measurements."])
             self.assertEqual(packets[1]["available_methods"], ["grid", "random"])
+            self.assertIsNone(packets[1]["revision"])
             self.assertEqual(packets[2]["design"], DESIGN)
             self.assertFalse((root / "runs").exists())
             self.assertFalse((root / "mlflow").exists())
@@ -86,7 +90,7 @@ class PlanningTests(unittest.TestCase):
         cases = [
             (BRIEF, {**REVIEW, "verdict": "revise"}, "needs_revision"),
             (BRIEF, {**REVIEW, "requested_changes": ["Specify the target."]}, "needs_revision"),
-            ({**BRIEF, "open_questions": ["How was the target set?"]}, REVIEW, "needs_clarification"),
+            (BRIEF, {**REVIEW, "unresolved_questions": ["How was the target set?"]}, "needs_clarification"),
         ]
         for brief, review, status in cases:
             with self.subTest(status=status), tempfile.TemporaryDirectory() as temp:
@@ -98,3 +102,44 @@ class PlanningTests(unittest.TestCase):
                     with contextlib.redirect_stdout(output):
                         self.assertEqual(args.handler(args), 2)
                 self.assertEqual(json.loads(output.getvalue())["status"], status)
+
+    def test_feedback_loop_passes_previous_review_and_respects_three_pass_limit(self):
+        for stop_early in (True, False):
+            with self.subTest(stop_early=stop_early), tempfile.TemporaryDirectory() as temp:
+                revise = {**REVIEW, "verdict": "revise", "requested_changes": ["Fix the control."]}
+                revised = {**DESIGN, "controls": ["Use the same initial points in both arms."]}
+                responses = [BRIEF.copy(), DESIGN, revise, revised, REVIEW if stop_early else revise]
+                if not stop_early:
+                    responses.extend([revised, revise])
+                args = build_parser().parse_args([
+                    "campaign", "design", "--question", BRIEF["question"], "--project-dir", temp,
+                    "--max-iterations", "3", "--max-measurements", "12",
+                ])
+                output = io.StringIO()
+                with patch("research_factory.planning.invoke_role", side_effect=responses) as invoke:
+                    with contextlib.redirect_stdout(output):
+                        self.assertEqual(args.handler(args), 0 if stop_early else 2)
+                self.assertEqual(invoke.call_count, 5 if stop_early else 7)
+                follow_up = invoke.call_args_list[3].args
+                self.assertEqual(follow_up[0], "experimental_designer")
+                self.assertEqual(follow_up[1]["revision"], {"previous_design": DESIGN, "previous_review": revise})
+                self.assertEqual(invoke.call_args_list[4].args[1]["previous_review"], revise)
+                summary = json.loads(output.getvalue())
+                self.assertEqual(summary["completed_iterations"], 2 if stop_early else 3)
+                record = json.loads(Path(summary["record"]).read_text(encoding="utf-8"))
+                self.assertEqual(record["iterations"][0]["review"], revise)
+                self.assertEqual(record["iterations"][1]["design"], revised)
+
+    def test_real_researcher_question_stops_the_revision_loop(self):
+        with tempfile.TemporaryDirectory() as temp:
+            review = {**REVIEW, "verdict": "revise", "unresolved_questions": ["Which data may be used?"]}
+            args = build_parser().parse_args([
+                "campaign", "design", "--question", BRIEF["question"], "--project-dir", temp,
+                "--max-iterations", "3",
+            ])
+            output = io.StringIO()
+            with patch("research_factory.planning.invoke_role", side_effect=[BRIEF.copy(), DESIGN, review]) as invoke:
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(args.handler(args), 2)
+            self.assertEqual(invoke.call_count, 3)
+            self.assertEqual(json.loads(output.getvalue())["open_questions"], ["Which data may be used?"])
