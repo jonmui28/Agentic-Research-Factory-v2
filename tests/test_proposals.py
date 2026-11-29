@@ -58,7 +58,13 @@ class ProposalTests(unittest.TestCase):
             self.assertEqual(record["decision"], DECISION)
             self.assertTrue(all(row["role_sha256"] for row in record["invocations"]))
             self.assertIn(ANALYSIS["findings"][0]["claim"], prompts[1])
-            self.assertEqual({p.name for p in record_path.parent.iterdir()}, {"proposal.json", "evidence.json"})
+            self.assertEqual({p.name for p in record_path.parent.iterdir()},
+                             {"proposal.json", "evidence.json", "proposal.md"})
+            report = record_path.with_suffix(".md").read_text(encoding="utf-8")
+            self.assertIn(ANALYSIS["findings"][0]["claim"], report)
+            self.assertIn("## Next-step proposal", report)
+            self.assertIn(DECISION["rationale"], report)
+            self.assertIn("`pair-23-incomplete`", report)
 
     def test_stale_unknown_and_out_of_budget_proposals_are_rejected(self):
         snapshot = read_replay(FIXTURE)
@@ -101,6 +107,7 @@ class ProposalTests(unittest.TestCase):
             self.assertIn("timed out", record["error"])
             self.assertEqual(record["invocations"][0]["id"], "results_analyst")
             self.assertTrue(path.is_file())
+            self.assertIn("timed out", path.with_suffix(".md").read_text(encoding="utf-8"))
 
     def test_collaborative_follow_up_feeds_revision_to_proposer_and_designer(self):
         snapshot = read_replay(FIXTURE)
@@ -113,7 +120,7 @@ class ProposalTests(unittest.TestCase):
         responses = [ANALYSIS, DECISION, draft, revision, DECISION, updated, ready]
         with tempfile.TemporaryDirectory() as temp:
             with patch("research_factory.proposals.invoke_role", side_effect=responses) as invoke:
-                _, record = propose(lambda: snapshot, Path(temp), max_iterations=3)
+                path, record = propose(lambda: snapshot, Path(temp), max_iterations=3)
             self.assertEqual(record["status"], "ready_for_review")
             self.assertFalse(record["execution_authorized"])
             self.assertEqual([entry["status"] for entry in record["iterations"]],
@@ -121,6 +128,12 @@ class ProposalTests(unittest.TestCase):
             self.assertEqual(invoke.call_args_list[4].args[1]["revision"]["previous_review"], revision)
             self.assertEqual(invoke.call_args_list[5].args[1]["revision"]["previous_design"], draft)
             self.assertEqual(invoke.call_count, 7)
+            report = path.with_suffix(".md").read_text(encoding="utf-8")
+            self.assertIn("## Experimental design", report)
+            self.assertIn("Use seed 23.", report)
+            self.assertIn("Reviewer verdict `ready`", report)
+            self.assertIn("Pass 1 · `needs_revision`", report)
+            self.assertIn("A future experiment requires separate approval.", report)
 
     def test_invalid_model_json_is_saved_without_accepting_decision(self):
         snapshot = read_replay(FIXTURE)

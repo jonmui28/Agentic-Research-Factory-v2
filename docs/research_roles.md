@@ -68,6 +68,8 @@ research-factory campaign propose --evidence docs/examples/p1-missing-pair-evide
 The fixture has two complete matched pairs, one missing arm, and just enough
 budget to complete the missing pair. The replay saves its snapshot and proposal
 under `runs/_proposals/` by default. Use `--output-dir` to choose a location.
+Open `proposal.md` in the output directory to read the analysis, next step, and
+any design review in one place. The CLI prints its path alongside the JSON record.
 
 In a problem repo, analyze a current schema 2 charter.
 

@@ -13,6 +13,7 @@ from . import generic_campaign as campaign
 from .approval import sha256_file
 from .model_roles import invoke_role, save_role_record
 from .planning import _validate_design, review_status
+from .proposal_report import render_proposal_report
 from .role_contracts import Evidence
 
 
@@ -205,4 +206,5 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
             iterations[-1].update(status="rejected", error=str(error))
         record.update(status="rejected", error=str(error))
     save_role_record(path, record)
+    render_proposal_report(path)
     return path, record

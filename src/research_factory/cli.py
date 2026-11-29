@@ -299,7 +299,7 @@ def _proposal_command(args: argparse.Namespace) -> int:
     path, record = propose(read_snapshot, output_root.expanduser().resolve(),
                            mode="replay" if args.evidence is not None else "campaign",
                            max_iterations=args.max_iterations)
-    result = {"record": str(path), "status": record["status"]}
+    result = {"record": str(path), "report": str(path.with_suffix(".md")), "status": record["status"]}
     if record["status"] in {"ready_for_review", "needs_revision", "needs_clarification"}:
         result["decision"] = record["decision"]
         if "iterations" in record:
