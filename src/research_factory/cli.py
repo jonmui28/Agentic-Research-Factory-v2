@@ -5,32 +5,62 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
 from .agents import create_plan, is_supported_experiment, validate_plan
 from .approval import sha256_file, write_approval
+from .plugins import available_problems
 from .runner import run_approved_plan
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PLANS_DIR = PROJECT_ROOT / "plans"
-
-
-def _load_plan(path: Path) -> dict[str, Any]:
-    resolved = path.resolve()
+def _project_root(path: Path, override: Path | None = None) -> Path:
+    if override is not None:
+        root = override.expanduser().resolve()
+        if not root.is_dir():
+            raise ValueError(f"Project directory does not exist: {root}")
+        return root
+    location = path if path.is_dir() else path.parent
     try:
-        resolved.relative_to(PLANS_DIR.resolve())
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=location,
+            check=True, capture_output=True, text=True, timeout=5,
+        )
+        return Path(result.stdout.strip()).resolve()
+    except (OSError, subprocess.SubprocessError):
+        return location.resolve()
+
+
+def _load_plan(path: Path, project_root: Path) -> dict[str, Any]:
+    resolved = path.resolve()
+    plans_dir = project_root / "plans"
+    try:
+        resolved.relative_to(plans_dir.resolve())
     except ValueError as error:
-        raise ValueError(f"Plan files must be stored under {PLANS_DIR}.") from error
+        raise ValueError(f"Plan files must be stored under {plans_dir}.") from error
     if not resolved.is_file():
         raise FileNotFoundError(f"Plan file not found: {resolved}")
     value = json.loads(resolved.read_text(encoding="utf-8"))
-    if not isinstance(value, dict) or value.get("schema_version") not in (1, 2):
-        raise ValueError("Unsupported or malformed plan file.")
+    if not isinstance(value, dict) or value.get("schema_version") != 3:
+        raise ValueError("This plan uses an obsolete schema. Draft a new plan for the installed plugin.")
     validate_plan(value)
+    _check_project_plugin(project_root, value["protocol"].get("experiment_id"))
     return value
+
+
+def _check_project_plugin(project_root: Path, experiment_id: str | None) -> None:
+    config_path = project_root / "research-factory.toml"
+    if not config_path.is_file():
+        raise ValueError(f"Project configuration is missing: {config_path}")
+    config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    expected = config.get("project", {}).get("experiment_id")
+    if not isinstance(expected, str) or not expected:
+        raise ValueError(f"Project configuration has no [project].experiment_id: {config_path}")
+    if experiment_id != expected:
+        raise ValueError(f"Experiment {experiment_id!r} does not belong to project {project_root}.")
 
 
 def _plan_command(args: argparse.Namespace) -> int:
@@ -38,10 +68,13 @@ def _plan_command(args: argparse.Namespace) -> int:
     if not request_path.is_file():
         raise FileNotFoundError(f"Request file not found: {request_path}")
     request_text = request_path.read_text(encoding="utf-8")
-    previous_run = _previous_run_context(args.from_run) if args.from_run else None
+    project_root = _project_root(request_path, args.project_dir)
+    previous_run = _previous_run_context(args.from_run, project_root) if args.from_run else None
     plan = create_plan(request_text, trials=args.trials, seed=args.seed, previous_run=previous_run)
-    PLANS_DIR.mkdir(parents=True, exist_ok=True)
-    plan_path = PLANS_DIR / f"{plan['plan_id']}.json"
+    _check_project_plugin(project_root, plan["protocol"].get("experiment_id"))
+    plans_dir = project_root / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    plan_path = plans_dir / f"{plan['plan_id']}.json"
     plan_path.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(json.dumps(plan, indent=2, ensure_ascii=False))
     print(f"\nDraft saved: {plan_path}")
@@ -49,10 +82,10 @@ def _plan_command(args: argparse.Namespace) -> int:
     return 0 if plan["plan_review"]["eligible_for_approval"] else 2
 
 
-def _previous_run_context(run_id: str) -> dict[str, Any]:
+def _previous_run_context(run_id: str, project_root: Path) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{32}", run_id):
         raise ValueError("Run IDs must be 32-character MLflow hexadecimal IDs.")
-    manifest_path = PROJECT_ROOT / "runs" / run_id / "manifest.json"
+    manifest_path = project_root / "runs" / run_id / "manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Completed local run manifest not found: {manifest_path}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -78,7 +111,8 @@ def _previous_run_context(run_id: str) -> dict[str, Any]:
 
 def _approve_command(args: argparse.Namespace) -> int:
     plan_path = args.plan.expanduser().resolve()
-    plan = _load_plan(plan_path)
+    project_root = _project_root(plan_path, args.project_dir)
+    plan = _load_plan(plan_path, project_root)
     if not plan.get("plan_review", {}).get("eligible_for_approval"):
         raise ValueError("Plan review marked this plan as ineligible. Revise the request and create a new plan.")
     print(f"Plan: {plan['plan_id']}")
@@ -92,8 +126,8 @@ def _approve_command(args: argparse.Namespace) -> int:
     print(f"Request method: {plan['intake']['proposed_method']}")
     print(f"Constraints: {plan['intake']['constraints'] or '(none specified)'}")
     print(f"Evaluations: {plan['protocol']['trials']} | Seed: {plan['protocol']['seed']}")
-    search_bounds = plan["protocol"].get("search_bounds", {"x": [-5.0, 5.0], "y": [-5.0, 5.0]})
-    print(f"Search bounds: {search_bounds}")
+    if "search_bounds" in plan["protocol"]:
+        print(f"Search bounds: {plan['protocol']['search_bounds']}")
     lineage = plan.get("lineage", {"campaign_id": plan["plan_id"], "iteration": 1})
     print(f"Campaign: {lineage['campaign_id']} | Iteration: {lineage['iteration']}")
     if plan.get("next_step_suggestion"):
@@ -112,11 +146,18 @@ def _approve_command(args: argparse.Namespace) -> int:
 
 def _run_command(args: argparse.Namespace) -> int:
     plan_path = args.plan.expanduser().resolve()
-    plan = _load_plan(plan_path)
-    run_dir = run_approved_plan(plan_path, plan, PROJECT_ROOT)
+    project_root = _project_root(plan_path, args.project_dir)
+    plan = _load_plan(plan_path, project_root)
+    run_dir = run_approved_plan(plan_path, plan, project_root)
     print(f"Experiment finished. MLflow run ID: {run_dir.name}")
     print(f"Local results: {run_dir}")
-    print(f"MLflow tracking database: {PROJECT_ROOT / 'mlflow' / 'tracking.db'}")
+    print(f"MLflow tracking database: {project_root / 'mlflow' / 'tracking.db'}")
+    return 0
+
+
+def _plugins_command(args: argparse.Namespace) -> int:
+    for experiment_id in available_problems():
+        print(experiment_id)
     return 0
 
 
@@ -132,15 +173,21 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--trials", type=int, default=250, help="Evaluation budget, 1 to 2,000 (default: 250).")
     plan.add_argument("--seed", type=int, default=7, help="Reproducible random seed (default: 7).")
     plan.add_argument("--from-run", help="Create an adaptive follow-up plan from a completed local run ID.")
+    plan.add_argument("--project-dir", type=Path, help="Research project root; defaults to the request's Git repo.")
     plan.set_defaults(handler=_plan_command)
 
     approve = commands.add_parser("approve", help="Approve one exact eligible plan revision.")
     approve.add_argument("--plan", type=Path, required=True, help="Draft plan JSON under plans/.")
+    approve.add_argument("--project-dir", type=Path, help="Research project root; defaults to the plan's Git repo.")
     approve.set_defaults(handler=_approve_command)
 
     run = commands.add_parser("run", help="Run an approved plan and log results to MLflow.")
     run.add_argument("--plan", type=Path, required=True, help="Approved plan JSON under plans/.")
+    run.add_argument("--project-dir", type=Path, help="Research project root; defaults to the plan's Git repo.")
     run.set_defaults(handler=_run_command)
+
+    plugins = commands.add_parser("plugins", help="List installed research problem plugins.")
+    plugins.set_defaults(handler=_plugins_command)
     return parser
 
 

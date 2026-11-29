@@ -2,11 +2,11 @@
 
 ## Task
 
-Execute only an eligible structured plan with a matching approval record. Invoke only the trusted P0 quadratic or P1 Ackley plugin selected by the validated plan; never execute request text, shell commands, or code produced by a planner.
+Execute only an eligible structured plan with a matching approval record. Invoke the installed plugin selected by the validated plan; never execute request text, shell commands, or code produced by a planner.
 
 ## Output contract
 
-Save the plan, approval record, source revision, configuration, logs, raw result table, metrics, and report under one unique run ID. Log matching parameters, metrics, tags, and artifacts to MLflow.
+Save the plan, approval record, framework and project source revisions, configuration, raw result table, metrics, and report under one unique project-local run ID. Log matching parameters, metrics, tags, and artifacts to MLflow.
 
 ## Limits
 

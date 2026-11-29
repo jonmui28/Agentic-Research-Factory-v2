@@ -2,8 +2,8 @@
 
 ## Task
 
-Summarize the observed metrics for the synthetic optimization run. Compare the best observed value with the known optimum and state the evaluation budget, random seed, algorithm, and bounds. For P1, report distance to optimum and apply the predeclared 1.0 threshold as a deterministic next-step rule.
+Summarize the observed metrics, budget, seed, and method for the selected project. Ask the project plugin to interpret results within its stated scope.
 
 ## Output contract
 
-Separate observations from interpretation. State that results apply only to the toy objective and cannot validate a scientific hypothesis about another domain.
+Separate observations from interpretation and state the limits of any scientific conclusion.

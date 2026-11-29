@@ -2,12 +2,12 @@
 
 ## Task
 
-Turn an eligible `toy-optimization` or `ackley-optimization` request into a structured protocol. Specify the known objective, search bounds, supported algorithm, seed, evaluation budget, metrics, and output files. For a follow-up, preserve the algorithm and bounds selected by the result-driven proposer.
+Ask the installed research-project plugin to turn an eligible request into a structured protocol. Preserve any approved follow-up rationale and identify the budget, seed, metrics, and expected outputs.
 
 ## Output contract
 
-Return a machine-readable execution specification. It must use one of the built-in trusted runners and must not contain shell commands, generated code, or arbitrary executable strings. The Ackley runner supports uniform random sampling and differential evolution.
+Return a machine-readable execution specification. It must select the installed trusted plugin and must not contain shell commands, generated code, or arbitrary executable strings.
 
 ## Limits
 
-The runners enforce the supported plugin and a maximum of 2,000 evaluations. A plan for any other experiment must remain ineligible.
+The runner enforces the selected plugin's limits and the factory ceiling of 2,000 evaluations. An unsupported experiment remains ineligible.

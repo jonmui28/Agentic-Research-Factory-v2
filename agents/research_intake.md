@@ -6,7 +6,7 @@ Extract the researcher's stated hypothesis, proposed method, requested experimen
 
 ## Output contract
 
-Return those fields, list missing fields, and state whether the request explicitly selects a supported experiment plugin. The current prototype supports only `toy-optimization`.
+Return those fields, list missing fields, and state whether the request explicitly selects an installed experiment plugin.
 
 ## Limits
 

@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import datetime, timezone
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
-from .agents import ACKLEY_EXPERIMENT, is_supported_experiment, results_analyst_agent
+from .agents import is_supported_experiment
 from .approval import load_valid_approval, sha256_file
-from .experiments.ackley_optimization import run as run_ackley_optimization
-from .experiments.toy_optimization import run as run_toy_optimization
+from .plugins import get_problem
 from .tracking import mlflow_run
 
 
@@ -30,13 +30,25 @@ def _source_revision(project_root: Path) -> str:
         return "unversioned-workspace"
 
 
+def _source_dirty(project_root: Path) -> bool:
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain", "--ignore-submodules=all"],
+            cwd=project_root, check=True, capture_output=True, text=True, timeout=5,
+        )
+        return bool(result.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        return True
+
+
 def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path) -> Path:
     if not plan.get("plan_review", {}).get("eligible_for_approval"):
         raise ValueError("This plan is not eligible for approval or execution.")
     approval = load_valid_approval(plan_path, plan)
     protocol = plan["protocol"]
     experiment_id = protocol.get("experiment_id")
-    if not is_supported_experiment(experiment_id):
+    plugin = get_problem(experiment_id)
+    if plugin is None or not is_supported_experiment(experiment_id):
         raise ValueError("No trusted runner is installed for this experiment identifier.")
     previous_run = plan.get("previous_run")
     if previous_run:
@@ -56,7 +68,11 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
         expected_context = {key: previous_run.get(key) for key in recorded_context}
         if recorded_context != expected_context:
             raise ValueError("Follow-up evidence does not match the recorded parent run.")
-    source_revision = _source_revision(project_root)
+    framework_root = Path(__file__).resolve().parents[2]
+    framework_revision = _source_revision(framework_root)
+    problem_revision = _source_revision(project_root)
+    framework_dirty = _source_dirty(framework_root)
+    problem_dirty = _source_dirty(project_root)
 
     with mlflow_run(project_root, plan, approval) as tracked:
         run_id = tracked.run_id
@@ -69,38 +85,32 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
             json.dumps(approval, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
         run_parameters: dict[str, Any] = {
-            "trials": int(protocol["trials"]),
-            "seed": int(protocol["seed"]),
-            "search_bounds": protocol.get(
-                "search_bounds", {"x": [-5.0, 5.0], "y": [-5.0, 5.0]}
-            ),
+            "trials": int(protocol["trials"]), "seed": int(protocol["seed"]),
         }
-        if experiment_id == ACKLEY_EXPERIMENT:
-            run_parameters["algorithm"] = str(protocol["algorithm"])
+        for key in ("search_bounds", "algorithm"):
+            if key in protocol:
+                run_parameters[key] = protocol[key]
         try:
-            if experiment_id == ACKLEY_EXPERIMENT:
-                metrics = run_ackley_optimization(
-                    trials=int(protocol["trials"]),
-                    seed=int(protocol["seed"]),
-                    output_dir=run_dir,
-                    search_bounds=protocol.get("search_bounds"),
-                    algorithm=str(protocol["algorithm"]),
-                )
-            else:
-                metrics = run_toy_optimization(
-                    trials=int(protocol["trials"]),
-                    seed=int(protocol["seed"]),
-                    output_dir=run_dir,
-                    search_bounds=protocol.get("search_bounds"),
-                )
-            report = results_analyst_agent(metrics, plan)
+            metrics = plugin.run(protocol, run_dir)
+            if not isinstance(metrics, dict) or not metrics or any(
+                not isinstance(value, (int, float)) or isinstance(value, bool) or not isfinite(value)
+                for value in metrics.values()
+            ):
+                raise ValueError("Problem plugin returned missing or non-finite metrics.")
+            if not (run_dir / "results.csv").is_file():
+                raise ValueError("Problem plugin did not write results.csv.")
+            report = plugin.analyze_results(metrics, plan)
             (run_dir / "report.md").write_text(report, encoding="utf-8")
             manifest = {
                 "run_id": run_id,
                 "plan_id": plan["plan_id"],
                 "plan_sha256": approval["plan_sha256"],
                 "approved_at": approval["approved_at"],
-                "source_revision": source_revision,
+                "source_revision": framework_revision,
+                "framework_revision": framework_revision,
+                "problem_revision": problem_revision,
+                "framework_dirty": framework_dirty,
+                "problem_dirty": problem_dirty,
                 "experiment_id": protocol["experiment_id"],
                 "campaign_id": plan.get("lineage", {}).get("campaign_id", plan["plan_id"]),
                 "iteration": plan.get("lineage", {}).get("iteration", 1),
@@ -119,14 +129,15 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                 "experiment_id": protocol["experiment_id"],
                 "trials": int(protocol["trials"]),
                 "seed": int(protocol["seed"]),
-                "search_x_min": protocol.get("search_bounds", {"x": [-5.0, 5.0]})["x"][0],
-                "search_x_max": protocol.get("search_bounds", {"x": [-5.0, 5.0]})["x"][1],
-                "search_y_min": protocol.get("search_bounds", {"y": [-5.0, 5.0]})["y"][0],
-                "search_y_max": protocol.get("search_bounds", {"y": [-5.0, 5.0]})["y"][1],
-                "source_revision": source_revision,
+                "source_revision": framework_revision,
+                "framework_revision": framework_revision,
+                "problem_revision": problem_revision,
                 "plan_sha256": approval["plan_sha256"],
             }
-            if experiment_id == ACKLEY_EXPERIMENT:
+            for axis, interval in protocol.get("search_bounds", {}).items():
+                tracking_parameters[f"search_{axis}_min"] = interval[0]
+                tracking_parameters[f"search_{axis}_max"] = interval[1]
+            if "algorithm" in protocol:
                 tracking_parameters["algorithm"] = str(protocol["algorithm"])
             tracked.log_parameters(tracking_parameters)
             tracked.log_metrics(metrics)
@@ -140,6 +151,8 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                     "approval_status": "approved",
                     "workflow": "agentic-research-factory",
                     "experiment_id": protocol["experiment_id"],
+                    "framework_dirty": str(framework_dirty).lower(),
+                    "problem_dirty": str(problem_dirty).lower(),
                 }
             )
             return run_dir
@@ -154,7 +167,11 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                     "plan_id": plan["plan_id"],
                     "plan_sha256": approval["plan_sha256"],
                     "approved_at": approval["approved_at"],
-                    "source_revision": source_revision,
+                    "source_revision": framework_revision,
+                    "framework_revision": framework_revision,
+                    "problem_revision": problem_revision,
+                    "framework_dirty": framework_dirty,
+                    "problem_dirty": problem_dirty,
                     "experiment_id": protocol["experiment_id"],
                     "campaign_id": plan.get("lineage", {}).get("campaign_id", plan["plan_id"]),
                     "iteration": plan.get("lineage", {}).get("iteration", 1),
