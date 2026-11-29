@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "research-factory-{{PROJECT_SLUG}}"
+version = "0.1.0"
+description = "{{PROJECT_NAME}} research problem plugin"
+requires-python = ">=3.11"
+dependencies = ["agentic-research-factory=={{FRAMEWORK_VERSION}}"]
+
+[project.entry-points."research_factory.problems"]
+{{PROJECT_SLUG}} = "{{PACKAGE_NAME}}:PLUGIN"
+
+[tool.setuptools.packages.find]
+where = ["src"]

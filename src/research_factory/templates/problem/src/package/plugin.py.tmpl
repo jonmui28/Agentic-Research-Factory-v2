@@ -1,0 +1,62 @@
+"""Trusted {{PROJECT_NAME}} problem adapter; replace every TODO before a run."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from .experiment import run as run_experiment
+
+
+class Problem:
+    experiment_id = "{{EXPERIMENT_ID}}"
+    scope_note = "Unimplemented {{PROJECT_NAME}} template; no scientific conclusion is available."
+    max_evaluations = 2_000
+
+    def review_methods(self, intake: dict[str, Any], trials: int) -> dict[str, Any]:
+        # TODO: Check the requested method against this problem's trusted methods.
+        return {
+            "status": "needs_revision",
+            "checks": {"supported_method": False},
+            "findings": ["Implement {{PROJECT_NAME}} method review before approval."],
+        }
+
+    def suggest_next_step(self, previous_run: dict[str, Any]) -> dict[str, Any]:
+        # TODO: Use the parent run's metrics and method to propose a testable next step.
+        raise ValueError("Define the {{PROJECT_NAME}} follow-up policy first.")
+
+    def design_protocol(
+        self, intake: dict[str, Any], methods_review: dict[str, Any],
+        trials: int, seed: int, suggestion: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        # TODO: Add bounded problem parameters, metrics, and expected outputs.
+        return {
+            "experiment_id": self.experiment_id,
+            "method": intake["proposed_method"],
+            "trials": trials,
+            "seed": seed,
+            "resource_limits": {"max_evaluations": self.max_evaluations, "network_access": False},
+            "expected_outputs": ["results.csv", "report.md", "manifest.json"],
+        }
+
+    def protocol_checks(
+        self, intake: dict[str, Any], methods_review: dict[str, Any],
+        protocol: dict[str, Any], suggestion: dict[str, Any] | None,
+    ) -> dict[str, bool]:
+        # TODO: Validate every executable parameter and the proposed method.
+        return {
+            "protocol_implemented": False,
+            "resource_limit_fixed": protocol.get("resource_limits") == {
+                "max_evaluations": self.max_evaluations, "network_access": False
+            },
+        }
+
+    def run(self, protocol: dict[str, Any], output_dir: Path) -> dict[str, float]:
+        return run_experiment(protocol, output_dir)
+
+    def analyze_results(self, metrics: dict[str, float], plan: dict[str, Any]) -> str:
+        # TODO: Separate observations from interpretation and state uncertainty.
+        raise NotImplementedError("Define the {{PROJECT_NAME}} results analysis first.")
+
+
+PLUGIN = Problem()
