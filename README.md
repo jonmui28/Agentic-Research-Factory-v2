@@ -1,6 +1,6 @@
 # Agentic Research Factory
 
-Reusable, approval-gated orchestration for local research experiments. The factory owns intake, plan review, exact-plan approval, execution control, run records, and MLflow tracking. Each research problem owns its own Git repository, executable plugin, requests, protocol, and history. The factory has no P0 or P1 objective code.
+Reusable, approval-gated orchestration for local research experiments. The factory owns intake, plan review, exact-plan or pilot charter approval, execution control, run records, and MLflow tracking. Each research problem owns its own Git repository, executable plugin, requests, protocol, and history. The factory has no P0 or P1 objective code.
 
 ## Workspace layout
 
@@ -52,5 +52,7 @@ The scaffold includes a Python package, plugin entry point, project configuratio
 The currently implemented roles are deterministic. Future model-backed suggestions can use the same plan and approval gate. The project plugin remains responsible for scientific and resource validation. SSH execution is a later adapter, not part of this local workflow. The [system overview](docs/agentic-research-factory-overview.md) describes the scientific workflow, architecture, and roadmap for more complex experiments and remote execution.
 
 For a campaign-level delegation design that lets one coordinator choose and stop experiments from accumulated evidence, see the [agentic campaign implementation plan](docs/agentic_campaign_plan.md). A researcher can begin with a goal such as comparing an optimizer against a baseline and investigating why it fails. The proposed workflow turns that goal into a bounded charter, uses results to choose diagnostic or method changes, and escalates actions outside the approved scope. Codex could supply model-backed analysis, but this campaign integration has not yet been implemented.
+
+Factory 0.4.0 includes [executable P0/P1 pilot charters](docs/campaign_charters.md) and `campaign validate`, `approve`, `status`, and `run` commands. They exercise bounded, deterministic local iteration after one exact charter approval. They do not yet provide model-backed methodology changes or GitHub issue automation.
 
 Historical plans use an older schema and remain as records. Draft new plans with the installed project plugin before running another experiment. The earlier shared MLflow store is archived in `legacy-mlflow/`; new runs use independent project stores.

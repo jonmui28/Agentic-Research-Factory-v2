@@ -14,6 +14,7 @@ from typing import Any
 from . import __version__
 from .agents import create_plan, intake_agent, is_supported_experiment, validate_plan
 from .approval import sha256_file, write_approval
+from .campaign import approve_charter, campaign_status, load_charter, run_campaign, stop_campaign
 from .plugins import available_problems
 from .runner import run_approved_plan
 from .scaffold import init_problem
@@ -188,6 +189,30 @@ def _init_problem_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _campaign_command(args: argparse.Namespace) -> int:
+    charter_path = args.charter.expanduser().resolve()
+    project_root = _project_root(charter_path, args.project_dir)
+    charter = load_charter(charter_path, project_root)
+    _check_project_plugin(project_root, charter["experiment_id"])
+    if args.campaign_command == "validate":
+        print(json.dumps({"valid": True, "charter_id": charter["charter_id"],
+                          "sha256": sha256_file(charter_path), "limits": charter["limits"]}, indent=2))
+        return 0
+    if args.campaign_command == "approve":
+        print(f"Charter approval saved: {approve_charter(charter_path, project_root)}")
+        return 0
+    if args.campaign_command == "status":
+        print(json.dumps(campaign_status(charter_path, project_root), indent=2))
+        return 0
+    if args.campaign_command == "run":
+        print(json.dumps(run_campaign(charter_path, project_root, args.max_steps), indent=2))
+        return 0
+    if args.campaign_command == "stop":
+        print(json.dumps(stop_campaign(charter_path, project_root, args.reason), indent=2))
+        return 0
+    raise ValueError("Unknown campaign command.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="research-factory",
@@ -222,6 +247,20 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--experiment-id", help="Unique experiment ID; defaults to <name>-experiment.")
     init.add_argument("--factory-dir", type=Path, help="Factory checkout to include in a multi-root .code-workspace file.")
     init.set_defaults(handler=_init_problem_command)
+
+    campaign = commands.add_parser("campaign", help="Validate, approve, inspect, or run a bounded local pilot charter.")
+    campaign_commands = campaign.add_subparsers(dest="campaign_command", required=True)
+    for command in ("validate", "approve", "status", "run", "stop"):
+        subcommand = campaign_commands.add_parser(command)
+        subcommand.add_argument("--charter", type=Path, required=True, help="Versioned charter JSON in the problem repo.")
+        subcommand.add_argument("--project-dir", type=Path, help="Research project root; defaults to charter's Git repo.")
+        if command == "run":
+            subcommand.add_argument("--max-steps", type=int, default=1,
+                                    help="Maximum new runs to execute in this invocation (default: 1).")
+        if command == "stop":
+            subcommand.add_argument("--reason", required=True,
+                                    help="Researcher reason for permanently stopping this charter.")
+        subcommand.set_defaults(handler=_campaign_command)
     return parser
 
 

@@ -1,6 +1,6 @@
 # Plan: delegated, evidence-driven research campaigns
 
-**Status:** design proposal for the reusable factory. It does not authorize or execute an experiment. The current implementation is factory 0.3.0 with plan schema 3.
+**Status:** roadmap for the reusable factory. The first bounded P0/P1 local campaign runner and draft charters are implemented in factory 0.4.0; model-backed scientific decisions and general campaign policies remain proposals. The existing exact-plan workflow still uses plan schema 3. This document does not authorize an experiment.
 
 ## Goal and boundary
 

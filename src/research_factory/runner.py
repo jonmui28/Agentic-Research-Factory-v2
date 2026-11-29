@@ -11,7 +11,7 @@ from typing import Any
 
 from .agents import is_supported_experiment
 from .approval import load_valid_approval, sha256_file
-from .plugins import get_problem
+from .plugins import code_fingerprints, get_problem
 from .tracking import mlflow_run
 
 
@@ -41,10 +41,31 @@ def _source_dirty(project_root: Path) -> bool:
         return True
 
 
-def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path) -> Path:
+def run_approved_plan(
+    plan_path: Path, plan: dict[str, Any], project_root: Path,
+    campaign_authorization: dict[str, Any] | None = None,
+) -> Path:
     if not plan.get("plan_review", {}).get("eligible_for_approval"):
         raise ValueError("This plan is not eligible for approval or execution.")
-    approval = load_valid_approval(plan_path, plan)
+    if campaign_authorization is not None:
+        charter_path = Path(campaign_authorization.get("charter_path", "")).resolve()
+        charter_id = plan.get("lineage", {}).get("campaign_id")
+        if (plan.get("schema_version") != 4 or not isinstance(charter_id, str)
+            or not charter_path.is_relative_to(project_root.resolve())
+            or not charter_path.is_file()):
+            raise ValueError("Campaign authorization has no valid local charter.")
+        approval_path = project_root / "runs" / "_campaigns" / charter_id / "charter.approval.json"
+        if not approval_path.is_file():
+            raise ValueError("Campaign charter has no approval record.")
+        charter_approval = json.loads(approval_path.read_text(encoding="utf-8"))
+        if (charter_approval.get("charter_id") != charter_id
+            or charter_approval.get("charter_sha256") != sha256_file(charter_path)
+            or charter_approval.get("charter_sha256") != campaign_authorization.get("charter_sha256")
+            or campaign_authorization.get("plan_sha256") != sha256_file(plan_path)
+            or charter_approval.get("request_sha256") != sha256_file(project_root / json.loads(charter_path.read_text(encoding="utf-8"))["request_path"])
+            or charter_approval.get("code_fingerprints") != code_fingerprints(get_problem(plan["protocol"].get("experiment_id")))):
+            raise ValueError("Campaign charter, source, or generated plan changed after approval.")
+    approval = campaign_authorization or load_valid_approval(plan_path, plan)
     protocol = plan["protocol"]
     experiment_id = protocol.get("experiment_id")
     plugin = get_problem(experiment_id)
@@ -106,6 +127,9 @@ def run_approved_plan(plan_path: Path, plan: dict[str, Any], project_root: Path)
                 "plan_id": plan["plan_id"],
                 "plan_sha256": approval["plan_sha256"],
                 "approved_at": approval["approved_at"],
+                "authorization_type": approval.get("authorization_type", "exact_plan"),
+                "charter_sha256": approval.get("charter_sha256"),
+                "decision_id": approval.get("decision_id"),
                 "source_revision": framework_revision,
                 "framework_revision": framework_revision,
                 "problem_revision": problem_revision,

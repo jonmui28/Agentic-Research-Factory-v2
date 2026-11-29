@@ -66,6 +66,11 @@ def mlflow_run(
                 "plan_id": plan["plan_id"],
                 "plan_sha256": approval["plan_sha256"],
                 "approval_status": "approved",
+                "authorization_type": approval.get("authorization_type", "exact_plan"),
+                **({"charter_sha256": approval["charter_sha256"]}
+                   if approval.get("charter_sha256") else {}),
+                **({"decision_id": approval["decision_id"]}
+                   if approval.get("decision_id") else {}),
             }
         )
         yield tracker
