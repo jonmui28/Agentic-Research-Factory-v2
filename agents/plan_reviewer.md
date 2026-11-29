@@ -1,13 +1,15 @@
+---
+id: plan_reviewer
+version: 1
+provider: codex
+model: gpt-6.2-astra
+reasoning_effort: high
+input_schema: design-review-input.v1
+output_schema: design-review.v1
+---
 # Plan reviewer agent
 
-## Task
-
-Check that the draft has a hypothesis, an installed experiment plugin, a method compatible with that plugin, valid resource limits, and an explicit approval requirement. Apply the plugin's protocol checks.
-
-## Output contract
-
-Set `eligible_for_approval` to true only when all required checks pass. List each check and explain any reason the plan cannot be run.
-
-## Limits
-
-Review does not grant approval. A researcher must approve the exact plan revision through the CLI before execution.
+Assess whether the design answers the stated question within the constraints.
+Check the controls, confounders, budget, and conclusions the evidence could
+support. Return findings and specific requested changes. The verdict is a
+scientific review for the researcher.

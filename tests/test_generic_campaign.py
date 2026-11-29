@@ -7,10 +7,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from research_factory import __version__
 from research_factory.approval import sha256_file
+from research_factory.cli import build_parser
 from research_factory.generic_campaign import load_charter, run_campaign
+from research_factory.proposals import read_replay
 import research_factory.generic_campaign as generic_campaign
 
 
@@ -49,6 +52,28 @@ class GenericCampaignTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "not approved"):
                 run_campaign(path, path.parents[1], 1)
             self.assertFalse((path.parents[1] / "mlflow").exists())
+
+    def test_live_proposal_uses_initial_data_without_creating_execution_state(self):
+        with tempfile.TemporaryDirectory() as temp:
+            charter = self._project(Path(temp))
+            project = charter.parents[1]
+            analysis = {"findings": [], "uncertainties": ["Only initial observations."],
+                        "competing_explanations": []}
+            decision = {"action": "ask", "candidate_id": None, "question": "Which comparison is in scope?",
+                        "rationale": "No candidate catalog was supplied.", "evidence_ids": [],
+                        "expected_outcomes": []}
+            args = build_parser().parse_args(
+                ["campaign", "propose", "--charter", str(charter), "--project-dir", str(project)]
+            )
+            with patch("research_factory.proposals.invoke_role", side_effect=[analysis, decision]):
+                self.assertEqual(args.handler(args), 0)
+            state = project / "runs" / "_campaigns" / "test-campaign"
+            record_path, = state.glob("proposals/*/proposal.json")
+            packet = read_replay(record_path.with_name("evidence.json"))
+            self.assertEqual(packet.remaining_measurements, 2)
+            self.assertEqual([row.id for row in packet.evidence], ["initial:1", "initial:2"])
+            self.assertEqual({p.name for p in state.iterdir()}, {"proposals"})
+            self.assertFalse((project / "mlflow").exists())
 
     def test_approved_generic_measurement_logs_mlflow(self):
         with tempfile.TemporaryDirectory() as temp:

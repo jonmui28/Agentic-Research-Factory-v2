@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "source": "replay",
+  "question": "Does differential evolution improve on uniform sampling at the same evaluation budget on Ackley?",
+  "remaining_measurements": 250,
+  "context": {
+    "fixture": "Synthetic P1 replay, with fabricated values for testing the proposer",
+    "objective": "Minimize best Ackley value",
+    "match_on": ["seed", "starting_design", "evaluations"]
+  },
+  "evidence": [
+    {"id": "pair-21", "kind": "comparison", "details": {"seed": 21, "starting_design": "design-21", "evaluations": 250, "uniform_best": 1.8, "de_best": 0.8}},
+    {"id": "pair-22", "kind": "comparison", "details": {"seed": 22, "starting_design": "design-22", "evaluations": 250, "uniform_best": 1.1, "de_best": 1.4}},
+    {"id": "pair-23-incomplete", "kind": "comparison", "details": {"seed": 23, "starting_design": "design-23", "evaluations": 250, "uniform_best": 1.6, "de_best": null, "missing_arm": "differential_evolution"}}
+  ],
+  "actions": [
+    {
+      "id": "complete-pair-23",
+      "description": "Run the missing differential evolution arm for seed 23 with the same starting design and evaluation budget.",
+      "measurement_cost": 250,
+      "parameters": {"seed": 23, "starting_design": "design-23", "method": "differential_evolution", "evaluations": 250}
+    },
+    {
+      "id": "higher-budget-pair-24",
+      "description": "Run both methods with 500 evaluations per arm to probe budget sensitivity.",
+      "measurement_cost": 1000,
+      "parameters": {"seed": 24, "starting_design": "design-24", "evaluations_per_arm": 500}
+    }
+  ]
+}

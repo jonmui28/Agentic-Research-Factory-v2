@@ -30,11 +30,12 @@ class MeasurementDraftTests(unittest.TestCase):
                                               "assumptions": []}))
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
-            with patch("research_factory.measurement_draft.subprocess.run", side_effect=fake_codex):
+            with patch("research_factory.model_roles.subprocess.run", side_effect=fake_codex):
                 output = draft_measurement(root, root / "directions.md", [])
             self.assertEqual(output.read_text(), script)
             record = json.loads((root / "measurement.draft.json").read_text())
             self.assertEqual(record["status"], "draft_requires_review")
+            self.assertEqual(record["role"]["id"], "measurement_integrator")
             with self.assertRaisesRegex(ValueError, "already contains"):
                 draft_measurement(root, root / "directions.md", [])
 

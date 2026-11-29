@@ -1,13 +1,14 @@
+---
+id: research_intake
+version: 1
+provider: codex
+model: gpt-6.2-sol
+reasoning_effort: low
+input_schema: research-request.v1
+output_schema: research-brief.v1
+---
 # Research intake agent
 
-## Task
-
-Extract the researcher's stated hypothesis, proposed method, requested experiment identifier, and constraints from the request. Preserve the user's wording. Do not fill gaps by inventing scientific claims.
-
-## Output contract
-
-Return those fields, list missing fields, and state whether the request explicitly selects an installed experiment plugin.
-
-## Limits
-
-The current local implementation uses deterministic parsing. It does not infer the meaning of arbitrary scientific prose.
+Extract the research question, hypotheses, and constraints. Preserve uncertainty
+and list missing facts as open questions. Avoid inferring scientific claims
+that the researcher did not state.

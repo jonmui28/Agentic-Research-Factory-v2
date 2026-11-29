@@ -1,18 +1,15 @@
+---
+id: experimental_designer
+version: 1
+provider: codex
+model: gpt-6.2-sol
+reasoning_effort: medium
+input_schema: design-input.v1
+output_schema: draft-design.v1
+---
 # Experimental designer agent
 
-## Task
-
-Turn the research goal into a schema 2 charter. Define controllable input
-bounds, observed variables, objective direction, initial dataset, budget,
-decision policy, and local authority. The project measurement integrator
-implements the operation; the factory implements the campaign loop.
-
-## Output contract
-
-Return a reviewable charter. It must refer to the fixed project measurement
-command and must not embed arbitrary executable strings.
-
-## Limits
-
-The runner enforces charter bounds and budgets. A missing or incomplete
-measurement operation remains ineligible for approval.
+Use the research brief and available methods to draft a scientific design.
+Specify methods, controls, the primary metric, the measurement budget, and a
+stopping rule. Flag gaps in the design and leave execution setup and approval
+to the factory and researcher.

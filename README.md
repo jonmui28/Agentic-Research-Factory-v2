@@ -54,6 +54,11 @@ define a simulator or local scientific computation without adding a plugin
 class or changing the factory loop. The [charter guide](docs/campaign_charters.md)
 explains the policy options and evidence records.
 
+Use `campaign propose` to ask the versioned results analyst and next experiment
+proposer to recommend a scientific comparison. It saves the evidence,
+rationale, and role settings for review. See [research agent roles](docs/research_roles.md)
+for the commands and a synthetic P1 example.
+
 The older `plan`, `approve`, `run`, and `plugins` commands are retained for
 historical exact-plan experiments. New problems should use schema 2 campaigns.
 SSH execution and automated GitHub issue updates are future adapters; the

@@ -1,0 +1,135 @@
+"""Versioned data exchanged by the research roles."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+
+class Contract(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class ResearchRequest(Contract):
+    question: str
+    context: str
+    constraints: list[str]
+
+
+class ResearchBrief(Contract):
+    question: str
+    hypotheses: list[str]
+    constraints: list[str]
+    open_questions: list[str]
+
+
+class DesignInput(Contract):
+    brief: ResearchBrief
+    available_methods: list[str]
+
+
+class DraftDesign(Contract):
+    methods: list[str]
+    controls: list[str]
+    primary_metric: str
+    measurement_budget: int
+    stopping_rule: str
+
+
+class ReviewInput(Contract):
+    brief: ResearchBrief
+    design: DraftDesign
+
+
+class Review(Contract):
+    verdict: Literal["ready", "revise"]
+    findings: list[str]
+    requested_changes: list[str]
+
+
+class Source(Contract):
+    path: str
+    sha256: str
+    content: str
+
+
+class MeasurementDirections(Contract):
+    sources: list[Source]
+
+
+class MeasurementDraft(Contract):
+    script: str
+    rationale: str
+    assumptions: list[str]
+
+
+class EvidenceItem(Contract):
+    id: str = Field(min_length=1)
+    kind: Literal["initial", "measurement", "comparison", "diagnostic"]
+    details: dict[str, JsonValue]
+
+
+class CandidateAction(Contract):
+    id: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    measurement_cost: int = Field(gt=0)
+    parameters: dict[str, JsonValue]
+
+
+class Evidence(Contract):
+    schema_version: Literal[1]
+    source: Literal["campaign", "replay"]
+    question: str = Field(min_length=1)
+    remaining_measurements: int = Field(ge=0)
+    context: dict[str, JsonValue]
+    evidence: list[EvidenceItem]
+    actions: list[CandidateAction]
+
+
+class Finding(Contract):
+    claim: str
+    evidence_ids: list[str]
+
+
+class Analysis(Contract):
+    findings: list[Finding]
+    uncertainties: list[str]
+    competing_explanations: list[str]
+
+
+class ProposalInput(Contract):
+    snapshot: Evidence
+    analysis: Analysis
+
+
+class Decision(Contract):
+    action: Literal["propose", "ask", "stop"]
+    candidate_id: str | None
+    question: str | None
+    rationale: str
+    evidence_ids: list[str]
+    expected_outcomes: list[str]
+
+
+SCHEMAS: dict[str, type[Contract]] = {
+    "research-request.v1": ResearchRequest,
+    "research-brief.v1": ResearchBrief,
+    "design-input.v1": DesignInput,
+    "draft-design.v1": DraftDesign,
+    "design-review-input.v1": ReviewInput,
+    "design-review.v1": Review,
+    "measurement-directions.v1": MeasurementDirections,
+    "measurement-draft.v1": MeasurementDraft,
+    "research-evidence.v1": Evidence,
+    "research-analysis.v1": Analysis,
+    "proposal-input.v1": ProposalInput,
+    "experiment-proposal.v1": Decision,
+}
+
+ROLE_CONTRACTS = {
+    "research_intake": ("research-request.v1", "research-brief.v1"),
+    "experimental_designer": ("design-input.v1", "draft-design.v1"),
+    "plan_reviewer": ("design-review-input.v1", "design-review.v1"),
+    "measurement_integrator": ("measurement-directions.v1", "measurement-draft.v1"),
+    "results_analyst": ("research-evidence.v1", "research-analysis.v1"),
+    "next_step_proposer": ("proposal-input.v1", "experiment-proposal.v1"),
+}

@@ -17,6 +17,7 @@ from .approval import sha256_file, write_approval
 from . import generic_campaign
 from .measurement_draft import draft_measurement
 from .plugins import available_problems
+from .proposals import campaign_evidence, propose, read_replay
 from .runner import run_approved_plan
 from .scaffold import init_problem
 
@@ -227,6 +228,32 @@ def _campaign_command(args: argparse.Namespace) -> int:
     raise ValueError("Unknown campaign command.")
 
 
+def _proposal_command(args: argparse.Namespace) -> int:
+    if args.evidence is not None:
+        if args.actions is not None or args.project_dir is not None:
+            raise ValueError("Frozen evidence already includes its action catalog and project context.")
+        read_snapshot = lambda: read_replay(args.evidence.expanduser())
+        output_root = args.output_dir or Path.cwd() / "runs" / "_proposals"
+    else:
+        if args.output_dir is not None:
+            raise ValueError("Live proposals are saved in the campaign directory.")
+        charter_path = args.charter.expanduser().resolve()
+        root = _project_root(charter_path, args.project_dir)
+        charter = generic_campaign.load_charter(charter_path, root)
+        read_snapshot = lambda: campaign_evidence(charter_path, root, args.actions)
+        output_root = generic_campaign._state(root, charter) / "proposals"
+    path, record = propose(read_snapshot, output_root.expanduser().resolve(),
+                           mode="replay" if args.evidence is not None else "campaign")
+    result = {"record": str(path), "status": record["status"]}
+    if record["status"] == "ready_for_review":
+        result["decision"] = record["decision"]
+        print(json.dumps(result, indent=2))
+        return 0
+    result["error"] = record["error"]
+    print(json.dumps(result, indent=2), file=sys.stderr)
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="research-factory",
@@ -283,6 +310,14 @@ def build_parser() -> argparse.ArgumentParser:
             subcommand.add_argument("--reason", required=True,
                                     help="Researcher reason for permanently stopping this charter.")
         subcommand.set_defaults(handler=_campaign_command)
+    proposal = campaign_commands.add_parser("propose", help="Analyze evidence and save a recommendation for review.")
+    evidence_source = proposal.add_mutually_exclusive_group(required=True)
+    evidence_source.add_argument("--charter", type=Path, help="Analyze verified evidence from this campaign.")
+    evidence_source.add_argument("--evidence", type=Path, help="Replay a frozen evidence JSON packet.")
+    proposal.add_argument("--project-dir", type=Path, help="Problem root for a live charter.")
+    proposal.add_argument("--actions", type=Path, help="Project-local JSON catalog of candidate actions for a live charter.")
+    proposal.add_argument("--output-dir", type=Path, help="Output directory for frozen evidence replays.")
+    proposal.set_defaults(handler=_proposal_command)
     return parser
 
 
