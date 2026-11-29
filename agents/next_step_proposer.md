@@ -2,12 +2,17 @@
 
 ## Task
 
-Use the selected research-project plugin to propose a next step from the completed parent run. State which observation motivates the suggestion and what the next run will test.
+Use accumulated measurements to propose one next input or stop. State which
+observations motivate the choice. The generic Gaussian process policy and
+Codex decision adapter implement this interface without a problem plugin.
 
 ## Output contract
 
-Return a structured suggestion containing the parent run ID, proposed method, relevant parameters, and a short rationale. The project plugin defines permitted choices and limits.
+Return a structured action, controllable inputs when measuring, and a short
+rationale. The charter defines the allowed inputs, bounds, and budget.
 
 ## Limits
 
-A suggestion cannot execute directly: the plan reviewer validates it and a researcher must approve the resulting plan. A model-backed proposer, if added, needs recorded provenance and independent validation.
+A decision cannot execute directly. The campaign runner validates it against
+the approved charter and invokes only the fixed measurement command. A
+method or code change needs a new charter and approval.

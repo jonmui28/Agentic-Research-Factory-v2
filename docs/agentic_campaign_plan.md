@@ -1,6 +1,9 @@
 # Plan: delegated, evidence-driven research campaigns
 
-**Status:** roadmap for the reusable factory. The first bounded P0/P1 local campaign runner and draft charters are implemented in factory 0.4.0; model-backed scientific decisions and general campaign policies remain proposals. The existing exact-plan workflow still uses plan schema 3. This document does not authorize an experiment.
+**Status:** historical roadmap written for factory 0.4.0. Factory 0.5.0 now
+has a generic schema 2 campaign runner, measurement contract, Gaussian
+process policy, and Codex decision adapter. See the [current overview](agentic-research-factory-overview.md).
+This document does not authorize an experiment.
 
 ## Goal and boundary
 

@@ -1,0 +1,99 @@
+"""Contract and approval checks for schema 2 campaigns."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from research_factory import __version__
+from research_factory.approval import sha256_file
+from research_factory.generic_campaign import load_charter, run_campaign
+
+
+class GenericCampaignTests(unittest.TestCase):
+    def _project(self, root: Path) -> Path:
+        project = root / "problem"
+        (project / "campaigns").mkdir(parents=True)
+        (project / "research-factory.toml").write_text(
+            f'[project]\nexperiment_id = "test-problem"\nframework_version = "{__version__}"\n'
+            '[measurement]\ncommand = ["{python}", "measurement.py", "{request}", "{response}"]\n'
+            'timeout_seconds = 20\n', encoding="utf-8")
+        (project / "measurement.py").write_text(
+            'import json, sys\nfrom pathlib import Path\n'
+            'request = json.loads(Path(sys.argv[1]).read_text())\n'
+            'x = request["inputs"]["x2"]\n'
+            'Path(sys.argv[2]).write_text(json.dumps({"measurement_id": request["measurement_id"], '
+            '"observations": {"x1": 2*x, "y": -(x-0.7)**2}}))\n', encoding="utf-8")
+        (project / "initial.csv").write_text("x2,x1,y\n0,0,-0.49\n0.5,1,-0.04\n", encoding="utf-8")
+        charter = {"schema_version": 2, "charter_id": "test-campaign", "experiment_id": "test-problem",
+                   "framework_version": __version__, "goal": {"question": "Where is y maximized?",
+                   "objective": {"name": "y", "direction": "maximize"}},
+                   "inputs": {"x2": [0, 1]}, "observations": ["x1", "y"],
+                   "initial_dataset": "initial.csv",
+                   "budget": {"max_total_measurements": 4, "max_new_measurements": 2},
+                   "policy": {"type": "gp_expected_improvement", "seed": 3},
+                   "authority": {"execution": "local", "network_access": False,
+                                 "remote_execution": False, "source_changes": False, "github_writes": False}}
+        path = project / "campaigns" / "charter.json"
+        path.write_text(json.dumps(charter), encoding="utf-8")
+        return path
+
+    def test_approval_required_and_bounds_validated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = self._project(Path(temp))
+            self.assertEqual(load_charter(path, path.parents[1])["inputs"], {"x2": [0, 1]})
+            with self.assertRaisesRegex(ValueError, "not approved"):
+                run_campaign(path, path.parents[1], 1)
+            self.assertFalse((path.parents[1] / "mlflow").exists())
+
+    def test_approved_generic_measurement_logs_mlflow(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = self._project(Path(temp))
+            project = path.parents[1]
+            state = project / "runs" / "_campaigns" / "test-campaign"
+            state.mkdir(parents=True)
+            (state / "charter.approval.json").write_text(json.dumps({
+                "charter_id": "test-campaign", "charter_sha256": sha256_file(path),
+                "fingerprints": {"config": sha256_file(project / "research-factory.toml"),
+                                 "measurement": sha256_file(project / "measurement.py"),
+                                 "initial_dataset": sha256_file(project / "initial.csv")},
+                "approved_at": "2026-11-29T00:00:00+00:00", "approved_by_local_account": "test"
+            }), encoding="utf-8")
+            child = ('import json,sys;from pathlib import Path;'
+                     'from research_factory.generic_campaign import run_campaign;'
+                     'p=Path(sys.argv[1]);print(json.dumps(run_campaign(p,p.parents[1],2)))')
+            result = subprocess.run([sys.executable, "-c", child, str(path)], capture_output=True,
+                                    text=True, timeout=120, cwd=project,
+                                    env={**os.environ, "MLFLOW_DISABLE_AGENT_HINT": "1",
+                                         "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            status = json.loads(result.stdout.strip().splitlines()[-1])
+            self.assertEqual(status["completed_steps"], 2)
+            self.assertEqual(status["total_measurements"], 4)
+            self.assertEqual(status["status"], "complete")
+            self.assertTrue((project / "mlflow" / "tracking.db").is_file())
+            self.assertTrue((state / "steps" / "0002" / "result.json").is_file())
+
+    def test_approved_measurement_source_is_immutable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = self._project(Path(temp))
+            project = path.parents[1]
+            state = project / "runs" / "_campaigns" / "test-campaign"
+            state.mkdir(parents=True)
+            (state / "charter.approval.json").write_text(json.dumps({
+                "charter_id": "test-campaign", "charter_sha256": sha256_file(path),
+                "fingerprints": {"config": sha256_file(project / "research-factory.toml"),
+                                 "measurement": sha256_file(project / "measurement.py"),
+                                 "initial_dataset": sha256_file(project / "initial.csv")}}), encoding="utf-8")
+            with (project / "measurement.py").open("a", encoding="utf-8") as file:
+                file.write("\n# changed after approval\n")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                run_campaign(path, project, 1)
+            self.assertFalse((project / "mlflow").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

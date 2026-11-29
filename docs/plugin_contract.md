@@ -1,4 +1,8 @@
-# Research problem plugin contract
+# Historical research problem plugin contract
+
+This document describes the legacy exact-plan path. New research projects use
+the [generic measurement contract](creating_problem.md) and schema 2 charters;
+they do not create or install a Python plugin.
 
 For a version-pinned starter repository, use `research-factory init-problem`; see [creating a problem](creating_problem.md) and the [bundled template](../src/research_factory/templates/problem/TEMPLATE.md).
 

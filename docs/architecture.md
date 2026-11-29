@@ -1,16 +1,40 @@
 # Architecture
 
-The factory is a reusable Python package. Research projects are independent Git repositories and installable plugin packages. The factory discovers plugins through the `research_factory.problems` entry-point group. It holds no problem objectives, thresholds, or experimental algorithms.
+The factory and each research problem live in separate Git repositories. A
+multi-root workspace can show them together without mixing their histories.
+The active schema 2 flow is:
 
 ```text
-project request → intake → plugin methods review → plugin protocol design
-                → factory plan review → exact-plan human approval
-                → plugin run → project-local files and MLflow
-                → plugin results analysis → next draft
+research goal + initial data + budget + authority
+  → validate charter and measurement contract
+  → researcher approves exact version and code hashes
+  → generic policy reads accumulated observations
+  → validate proposed input against bounds and budget
+  → invoke one local measurement command
+  → validate response → local evidence + MLflow
+  → repeat or stop
 ```
 
-The factory stores plans, approvals, runs, and MLflow state under the selected project's root. It infers that root from the request or plan Git repository, or accepts `--project-dir`. A run manifest records both factory and project Git revisions and dirty flags.
+The factory owns the CLI, schema validation, random, Gaussian process, and
+Codex decision adapters, execution gate, ledger, and MLflow recording. The
+problem repo owns its measurement implementation, scientific directions,
+initial data, charter, and interpretation. A new problem does not define a
+plugin class, register an entry point, or write a campaign state machine.
 
-Request text is data. A plugin must explicitly validate methods, bounds, and resource limits. The runner invokes only installed plugin code after checking eligibility, plan consistency, and the approval hash. A follow-up plan also binds to the parent run manifest hash. Every iteration requires a new approval.
+The measurement command is a fixed argv vector in `research-factory.toml`.
+The default script receives request and response JSON paths. The request
+contains only controllable inputs. The response contains observations. The
+runner checks finite numeric values and a matching measurement ID. Approval
+pins the charter and executable inputs. Failed or interrupted work blocks
+further execution until reviewed.
 
-P0 and P1 are separate example research repositories. Their deterministic suggestion policies are located in their plugins. A later model-backed proposer can produce a suggestion, but the plugin's validation and exact-plan approval still apply. An SSH adapter can later use the same approved plan and write results into the same project-local record format.
+The decision policy sees accumulated observations and can propose the next
+input. The Codex policy can also propose stopping. No policy can extend its
+own authority, edit the measurement code, or change the budget. The current
+local command is trusted project code and is not isolated from the network at
+an operating system level; use only reviewed local measurement code. A blind
+simulator benchmark must put the oracle beyond the decision model's file
+access, not merely omit its formula from the prompt.
+
+Schema 1 charters and the plugin-based exact-plan path are historical. They
+remain available in Git history for old runs; new campaigns use schema 2.

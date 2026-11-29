@@ -1,39 +1,37 @@
-# Executable P0/P1 pilot charters
+# Generic campaign charters
 
-Factory 0.4.0 adds a bounded local campaign runner for two versioned, problem-owned JSON charters:
+Schema 2 is the active campaign interface in factory 0.5.0. It replaces the
+P0/P1-specific schema 1 pilot designs. The old charters remain in their
+problem repositories as historical drafts and cannot be approved or executed
+by the active CLI.
 
-- P0: `P0/campaigns/p0-refinement-pilot-v1.json` compares local refinement with a global continuation after a shared initial search. Three blocks use nine runs and at most 2,250 objective evaluations.
-- P1: `P1/campaigns/p1-method-comparison-pilot-v1.json` compares uniform random search with differential evolution on three matched 250-evaluation seeds. If the result lacks the charter's clear pilot signal, a matched 500-evaluation pair tests budget sensitivity. At most eight runs and 2,500 evaluations are allowed.
+A charter fixes the objective, controllable input bounds, required observed
+fields, initial dataset, measurement budget, decision policy, and execution
+authority. The same runner uses those fields for any bounded numeric problem.
+The problem repository supplies `measurement.py`, which reads one JSON
+request and writes one JSON response. See [creating_problem.md](creating_problem.md)
+for the exact contract.
 
-The numeric thresholds and seed lists are examples chosen for a small workflow pilot. They do not establish statistical significance or a unique optimization failure mechanism. The earlier seed-7 and seed-17 baselines remain historical evidence and do not count toward either new charter's budget. Neither charter is approved merely by being stored in Git.
+The approval record pins SHA-256 hashes of the charter, project config,
+measurement script, and initial CSV. No campaign measurement runs without
+that record. Each completed measurement has an event entry, local evidence,
+and an MLflow run. An invalid result or failed command halts the campaign.
 
-## Review and use
+Three decision policies are currently available:
 
-Run these commands in the `agentic-research-factory` Conda environment with the factory and selected problem installed as editable packages. Replace `<P0-or-P1>` and `<charter-file>` with the intended problem directory and JSON filename.
+| Policy | Decision process | Use |
+| --- | --- | --- |
+| `random_search` | Seeded uniform exploration | Baseline and workflow check |
+| `gp_expected_improvement` | Gaussian process surrogate and expected improvement | Bounded numerical optimization |
+| `codex_exec` | Codex reads evidence and returns a structured measure or stop action | Evidence-based judgment within approved bounds |
 
-```powershell
-$project = 'C:\Users\jonmu\Documents\Agentic-Research-Workspace\P0'
-$charter = Join-Path $project 'campaigns\p0-refinement-pilot-v1.json'
-research-factory campaign validate --charter $charter --project-dir $project
-research-factory campaign status --charter $charter --project-dir $project
-```
+The policy may recommend an input or stop. It cannot change the objective,
+budget, script, execution location, or authority. Those changes require a new
+charter and approval. `codex_exec` needs an installed, authenticated Codex CLI.
+Its model output is retained in the step directory. The framework checks the
+returned input against the approved bounds before executing it.
 
-`validate` checks the JSON schema, plugin identity, request, limits, seeds, and allowed methods. `status` shows the next action and completed comparisons without executing it. To delegate execution, review the exact charter and then run:
-
-```powershell
-research-factory campaign approve --charter $charter --project-dir $project
-research-factory campaign run --charter $charter --project-dir $project --max-steps 1
-research-factory campaign status --charter $charter --project-dir $project
-```
-
-`approve` requires typing the charter ID and the displayed digest prefix. It binds the approval to the charter bytes, request bytes, framework and plugin Python source fingerprints, and local account. `run` defaults to at most one new experiment per invocation; increase `--max-steps` only when you want the approved campaign to progress across multiple steps without another prompt. Every step still checks remaining run and evaluation budgets, the plugin's protocol checks, the charter's method and bounds, prior manifests and MLflow records, and the approval digest. A ledger reservation and lock prevent a concurrent or interrupted step from silently rerunning. Failed or interrupted campaigns require review before resuming.
-
-Use `research-factory campaign stop --charter $charter --project-dir $project --reason '...'` to record a permanent researcher stop for this charter. A later campaign needs a new charter ID and approval.
-
-The runner stores generated plans under the problem's ignored `plans/` directory, results and an append-only event ledger under ignored `runs/`, and measurements and artifacts under that problem's local `mlflow/` directory. Each run's manifest and MLflow tags identify the campaign authorization and charter digest. No SSH, network access, source change, or GitHub write is delegated by these charters.
-
-## Current limits
-
-These pilots use **deterministic decision policies**. P0 updates its refinement bounds from the shared initial result. P1 decides whether to run the budget diagnostic from its three paired outcomes. Codex is not called by `campaign run`, and the current runner cannot invent a new diagnostic or alter the algorithm implementation. A model-backed decision interface, broader plugin action contract, issue generation, and researcher escalation workflow remain future work in the [campaign implementation plan](agentic_campaign_plan.md).
-
-Do not approve or run either charter until you are ready for the new experiments. The previously drafted individual P0/P1 follow-up plans remain separate and unapproved; factory 0.4.0 changes their source fingerprints, so they must be redrafted if the exact-plan route is chosen later.
+P0 and P1 each have a draft schema 2 charter. Neither draft is approved.
+Those examples exercise the same generic decision and measurement path as a
+future P2 with one controllable variable, two observed outputs, 10 initial
+rows, and 50 new measurements.

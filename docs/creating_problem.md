@@ -1,10 +1,13 @@
-# Create a new research problem
+# Create a research problem
 
-`research-factory init-problem` generates a separate local Git repository from the [bundled template](../src/research_factory/templates/problem/TEMPLATE.md). The factory remains reusable; the new repository owns its objective or data, trusted runner, method checks, project-specific agent guidance, and experiment history.
+The factory owns the campaign loop, approval gate, decision policies, event
+ledger, and MLflow tracking. A problem repository supplies the scientific
+goal, input bounds, initial observations, and one measurement operation. No
+Python plugin package or problem-specific campaign runner is needed.
 
-## Create P3 locally
+## Create P3
 
-Activate the `agentic-research-factory` Conda environment and install this factory version. From any directory, run:
+With the `agentic-research-factory` Conda environment active:
 
 ```powershell
 research-factory init-problem P3 `
@@ -13,54 +16,97 @@ research-factory init-problem P3 `
   --experiment-id p3-experiment
 ```
 
-The parent directory must already exist. The command refuses to overwrite an existing `P3` folder or `P3.code-workspace`. It creates `P3/` as an independent local Git repository on `main` and writes `P3.code-workspace` beside it. It does not create a GitHub repository or run an experiment. If `--factory-dir` is omitted, no workspace file is created. If `--experiment-id` is omitted, the default is `p3-experiment`.
-
-The resulting structure is:
+The command creates an independent local Git repository and, when
+`--factory-dir` is supplied, a multi-root workspace file beside it. It does
+not publish the repo, approve a charter, or run a measurement.
 
 ```text
 P3/
-├── .gitignore
-├── README.md
-├── pyproject.toml
 ├── research-factory.toml
+├── measurement.py
+├── campaigns/charter.json
+├── requests/request.md
 ├── problem.md
 ├── protocol.md
 ├── agent_instructions.md
 ├── experiment_history.md
-├── requests/request.md
-└── src/p3_problem/
-    ├── __init__.py
-    ├── plugin.py
-    └── experiment.py
+└── README.md
 ```
 
-The exact factory version is pinned twice: `pyproject.toml` declares `agentic-research-factory==<version>`, and `research-factory.toml` declares `framework_version = "<version>"`. The CLI checks the latter when planning, approving, and running. This also works with editable installs, where a dependency resolver alone may not detect a later source upgrade. When upgrading, update both pins together, reinstall the project, and draft fresh plans. Existing P0/P1 repositories predate this pin and continue to use their current compatibility range unless updated separately.
+## Define the measurement
 
-## Turn the scaffold into a real problem
+The project config contains an argv command with no shell expansion:
 
-1. Define the hypothesis, inputs, controls or baselines, limits, and success criteria in `problem.md` and `protocol.md`.
-2. Replace the TODO request in `requests/request.md`. Its `Experiment:` value must match `PLUGIN.experiment_id` and `[project].experiment_id` in `research-factory.toml`.
-3. Implement the six methods in `src/p3_problem/plugin.py` and the bounded runner in `experiment.py`. The runner must write `results.csv` and return finite numeric metrics. The current factory ceiling is 2,000 evaluations per run.
-4. Keep `review_methods` ineligible and `protocol_checks` failing until all executable parameters and resource limits are validated. Define a follow-up suggestion that cites the parent run ID and explains what the next iteration tests.
-5. Install the P3 package in the same Python environment as the factory, then verify discovery and draft a plan:
+```toml
+[measurement]
+command = ["{python}", "measurement.py", "{request}", "{response}"]
+timeout_seconds = 60
+```
+
+The runner calls this command once per approved measurement. The request is:
+
+```json
+{"schema_version": 1, "measurement_id": "p3-pilot-v1:1", "inputs": {"x2": 0.4}}
+```
+
+The script writes a response at the supplied path:
+
+```json
+{"measurement_id": "p3-pilot-v1:1", "observations": {"x1": 0.23, "y": 1.7}}
+```
+
+Only charter `inputs` are controllable. The response must contain finite
+numbers for every charter `observations` name. The runner verifies the
+measurement ID and required fields. It records stdout, stderr, request,
+response, decision, and result for each step. A failed command blocks later
+steps until a researcher reconciles the failure and drafts a new charter.
+
+Codex can use the problem's reference directions and code to author
+`measurement.py` before approval. The researcher should review that script
+and validate it with known points. The approved script hash is pinned, so
+changing it requires a new charter approval. For a real instrument, the
+script can call an approved external interface in a future authority profile;
+the current profile authorizes local execution only.
+
+## Define one generic campaign
+
+`campaigns/charter.json` uses schema 2 for P0, P1, and P2 alike. It names:
+
+- `goal.objective`: observed metric and `maximize` or `minimize`.
+- `inputs`: each controllable variable and its inclusive bounds.
+- `observations`: objective plus any other measured variables.
+- `initial_dataset`: optional CSV with columns for all inputs and observations.
+- `budget`: maximum total and new measurements.
+- `policy`: `random_search`, `gp_expected_improvement`, or `codex_exec`, with a seed.
+- `authority`: the current local, no network, no source changes profile.
+
+For the proposed P2 campaign, the charter would list only `x2` under
+`inputs`, list `x1` and `y` under `observations`, point to a CSV of 10 measured
+triples, and set `max_total_measurements` to 60 and
+`max_new_measurements` to 50. The objective is `y` with direction `maximize`.
+The hidden function `g` remains part of the measurement operation; it is not
+given to the decision policy as data.
+
+The Gaussian process policy selects an input using expected improvement. The
+Codex policy gives a model the visible measurement history and asks for a
+structured next action or a reasoned stop. Both pass through the same input
+bounds, budget, approval, and logging checks. The model's recommendation is
+an auditable decision, not a modification to executable code. A true blind
+benchmark must keep the simulator oracle outside the model's readable files;
+the local workspace by itself does not enforce that boundary.
+
+## Validate, approve, and run
 
 ```powershell
-cd C:\Users\jonmu\Documents\Agentic-Research-Workspace\P3
-python -m pip install -e .
-research-factory plugins
-research-factory plan --request requests/request.md
+research-factory campaign validate --charter campaigns/charter.json
+research-factory campaign status --charter campaigns/charter.json
+research-factory campaign approve --charter campaigns/charter.json
+research-factory campaign run --charter campaigns/charter.json --max-steps 1
 ```
 
-The untouched template appears in `research-factory plugins`, but its plan reports `needs revision` and exits with code 2. This is expected. Once the plugin is implemented, review a new eligible plan before using `approve` and `run`. Each run and follow-up requires its own exact-plan approval. Generated `plans/`, `runs/`, and `mlflow/` stay local and are ignored by Git.
-
-## Publish P3 when ready
-
-Commit the problem code and documentation in P3, then use the authenticated GitHub CLI to create its remote. For the current public repository convention:
-
-```powershell
-git add .
-git commit -m "Initialize P3 research problem"
-gh repo create jonmui28/P3 --public --source . --remote origin --push
-```
-
-Keep framework enhancements in the factory repository and P3 methods, results interpretation, and experiment history in P3. A run manifest records both Git revisions. Publishing the new repository is a separate, deliberate step; `init-problem` never pushes automatically.
+Validation and status do not run a measurement. Approval asks for an exact
+phrase containing the charter hash. It pins the charter, project config,
+measurement code, and initial CSV. Each run invocation can be limited with
+`--max-steps`; the campaign stops at the approved budget or a policy stop.
+Results live in the problem repo's ignored `runs/` and `mlflow/` directories.
+Git commits and issues document methods and changes between campaigns.

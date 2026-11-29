@@ -2,12 +2,17 @@
 
 ## Task
 
-Ask the installed research-project plugin to turn an eligible request into a structured protocol. Preserve any approved follow-up rationale and identify the budget, seed, metrics, and expected outputs.
+Turn the research goal into a schema 2 charter. Define controllable input
+bounds, observed variables, objective direction, initial dataset, budget,
+decision policy, and local authority. The project measurement integrator
+implements the operation; the factory implements the campaign loop.
 
 ## Output contract
 
-Return a machine-readable execution specification. It must select the installed trusted plugin and must not contain shell commands, generated code, or arbitrary executable strings.
+Return a reviewable charter. It must refer to the fixed project measurement
+command and must not embed arbitrary executable strings.
 
 ## Limits
 
-The runner enforces the selected plugin's limits and the factory ceiling of 2,000 evaluations. An unsupported experiment remains ineligible.
+The runner enforces charter bounds and budgets. A missing or incomplete
+measurement operation remains ineligible for approval.

@@ -14,7 +14,7 @@ from typing import Any
 from . import __version__
 from .agents import create_plan, intake_agent, is_supported_experiment, validate_plan
 from .approval import sha256_file, write_approval
-from .campaign import approve_charter, campaign_status, load_charter, run_campaign, stop_campaign
+from . import generic_campaign
 from .plugins import available_problems
 from .runner import run_approved_plan
 from .scaffold import init_problem
@@ -184,31 +184,35 @@ def _init_problem_command(args: argparse.Namespace) -> int:
     print(f"Pinned framework version: {__version__}")
     if workspace:
         print(f"Multi-root workspace: {workspace}")
-    print(f"Edit the problem definition and plugin, then install: python -m pip install -e {destination}")
-    print("The generated plugin rejects execution until its method, protocol, and runner are implemented.")
+    print("Implement measurement.py, set the input bounds and objective in campaigns/charter.json,")
+    print("then validate the charter. No problem plugin installation is required.")
     return 0
 
 
 def _campaign_command(args: argparse.Namespace) -> int:
     charter_path = args.charter.expanduser().resolve()
     project_root = _project_root(charter_path, args.project_dir)
-    charter = load_charter(charter_path, project_root)
+    raw = json.loads(charter_path.read_text(encoding="utf-8"))
+    service = generic_campaign if raw.get("schema_version") == 2 else None
+    if service is None:
+        raise ValueError("Campaign schema 1 is historical. Migrate to generic schema 2 before approval or execution.")
+    charter = service.load_charter(charter_path, project_root)
     _check_project_plugin(project_root, charter["experiment_id"])
     if args.campaign_command == "validate":
         print(json.dumps({"valid": True, "charter_id": charter["charter_id"],
-                          "sha256": sha256_file(charter_path), "limits": charter["limits"]}, indent=2))
+                          "sha256": sha256_file(charter_path), "budget": charter["budget"]}, indent=2))
         return 0
     if args.campaign_command == "approve":
-        print(f"Charter approval saved: {approve_charter(charter_path, project_root)}")
+        print(f"Charter approval saved: {service.approve_charter(charter_path, project_root)}")
         return 0
     if args.campaign_command == "status":
-        print(json.dumps(campaign_status(charter_path, project_root), indent=2))
+        print(json.dumps(service.campaign_status(charter_path, project_root), indent=2))
         return 0
     if args.campaign_command == "run":
-        print(json.dumps(run_campaign(charter_path, project_root, args.max_steps), indent=2))
+        print(json.dumps(service.run_campaign(charter_path, project_root, args.max_steps), indent=2))
         return 0
     if args.campaign_command == "stop":
-        print(json.dumps(stop_campaign(charter_path, project_root, args.reason), indent=2))
+        print(json.dumps(service.stop_campaign(charter_path, project_root, args.reason), indent=2))
         return 0
     raise ValueError("Unknown campaign command.")
 

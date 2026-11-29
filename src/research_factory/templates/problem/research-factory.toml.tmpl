@@ -1,3 +1,7 @@
 [project]
 experiment_id = "{{EXPERIMENT_ID}}"
 framework_version = "{{FRAMEWORK_VERSION}}"
+
+[measurement]
+command = ["{python}", "measurement.py", "{request}", "{response}"]
+timeout_seconds = 60

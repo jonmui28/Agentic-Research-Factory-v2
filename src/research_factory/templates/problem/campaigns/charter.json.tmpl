@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "charter_id": "{{PROJECT_SLUG}}-pilot-v1",
+  "experiment_id": "{{EXPERIMENT_ID}}",
+  "framework_version": "{{FRAMEWORK_VERSION}}",
+  "goal": {
+    "question": "TODO: State the scientific question and stopping rationale.",
+    "objective": {"name": "objective", "direction": "minimize"}
+  },
+  "inputs": {"x": [0.0, 1.0]},
+  "observations": ["objective"],
+  "initial_dataset": null,
+  "budget": {"max_total_measurements": 20, "max_new_measurements": 20},
+  "policy": {"type": "gp_expected_improvement", "seed": 7},
+  "authority": {
+    "execution": "local",
+    "network_access": false,
+    "remote_execution": false,
+    "source_changes": false,
+    "github_writes": false
+  }
+}

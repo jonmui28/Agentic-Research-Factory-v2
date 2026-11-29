@@ -21,12 +21,10 @@ TEMPLATE_FILES = {
     "protocol.md.tmpl": "protocol.md",
     "agent_instructions.md.tmpl": "agent_instructions.md",
     "experiment_history.md.tmpl": "experiment_history.md",
-    "pyproject.toml.tmpl": "pyproject.toml",
     "research-factory.toml.tmpl": "research-factory.toml",
     "requests/request.md.tmpl": "requests/request.md",
-    "src/package/__init__.py.tmpl": "src/{package}/__init__.py",
-    "src/package/plugin.py.tmpl": "src/{package}/plugin.py",
-    "src/package/experiment.py.tmpl": "src/{package}/experiment.py",
+    "measurement.py.tmpl": "measurement.py",
+    "campaigns/charter.json.tmpl": "campaigns/charter.json",
 }
 RESERVED_NAMES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 

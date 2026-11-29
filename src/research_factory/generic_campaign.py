@@ -1,0 +1,418 @@
+"""Problem agnostic, approval gated sequential measurement campaigns."""
+
+from __future__ import annotations
+
+import csv
+import getpass
+import json
+import math
+import os
+import random
+import re
+import subprocess
+import sys
+import tomllib
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .approval import sha256_file
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _inside(root: Path, relative: str) -> Path:
+    if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
+        raise ValueError("Expected a project relative path.")
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root.resolve()):
+        raise ValueError("Path escapes the problem repository.")
+    return path
+
+
+def _number(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number.")
+    return float(value)
+
+
+def _positive(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be a positive integer.")
+    return value
+
+
+def _json(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def load_charter(path: Path, project_root: Path) -> dict[str, Any]:
+    root = project_root.resolve()
+    path = path.resolve()
+    if not path.is_file() or not path.is_relative_to(root):
+        raise ValueError("Charter must be a file in the problem repository.")
+    charter = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(charter, dict) or charter.get("schema_version") != 2:
+        raise ValueError("Expected generic campaign charter schema version 2.")
+    if charter.get("framework_version") != __version__:
+        raise ValueError(f"Charter must pin installed framework version {__version__}.")
+    cid = charter.get("charter_id")
+    if not isinstance(cid, str) or not re.fullmatch(r"[a-z][a-z0-9-]{2,63}", cid):
+        raise ValueError("Invalid charter ID.")
+    experiment_id = charter.get("experiment_id")
+    if not isinstance(experiment_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{2,63}", experiment_id):
+        raise ValueError("Invalid experiment ID.")
+    config_path = root / "research-factory.toml"
+    config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    project = config.get("project", {})
+    if project.get("experiment_id") != charter.get("experiment_id") or project.get("framework_version") != __version__:
+        raise ValueError("Project experiment or framework pin differs from charter.")
+    measurement = config.get("measurement", {})
+    command = measurement.get("command")
+    if not isinstance(command, list) or len(command) < 2 or command[0] != "{python}" or not all(isinstance(x, str) for x in command):
+        raise ValueError("Measurement command must be an argv list beginning with {python}.")
+    executable = _inside(root, command[1])
+    if not executable.is_file() or executable.suffix != ".py" or any(x not in {"{request}", "{response}"} for x in command[2:]):
+        raise ValueError("Measurement script or command arguments are invalid.")
+    if command.count("{request}") != 1 or command.count("{response}") != 1:
+        raise ValueError("Measurement command needs one {request} and one {response} argument.")
+    timeout = _positive(measurement.get("timeout_seconds"), "measurement.timeout_seconds")
+    if timeout > 3600:
+        raise ValueError("Measurement timeout exceeds one hour.")
+    goal = charter.get("goal", {})
+    if not isinstance(goal.get("question"), str) or not goal["question"].strip():
+        raise ValueError("Goal question is required.")
+    objective = goal.get("objective", {})
+    if objective.get("direction") not in {"minimize", "maximize"}:
+        raise ValueError("Objective direction must be minimize or maximize.")
+    name = objective.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+        raise ValueError("Objective name is invalid.")
+    inputs = charter.get("inputs")
+    if not isinstance(inputs, dict) or not inputs:
+        raise ValueError("At least one controllable input is required.")
+    for key, pair in inputs.items():
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", key) or not isinstance(pair, list) or len(pair) != 2:
+            raise ValueError("Input names and bounds must be valid.")
+        if _number(pair[0], key) >= _number(pair[1], key):
+            raise ValueError(f"Input {key} bounds must be increasing.")
+    observations = charter.get("observations")
+    if not isinstance(observations, list) or name not in observations or len(observations) != len(set(observations)) or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", x) for x in observations):
+        raise ValueError("Observations must include the objective and use unique valid names.")
+    budget = charter.get("budget", {})
+    total = _positive(budget.get("max_total_measurements"), "max_total_measurements")
+    new = _positive(budget.get("max_new_measurements"), "max_new_measurements")
+    if new > total:
+        raise ValueError("New measurement budget exceeds total budget.")
+    initial = charter.get("initial_dataset")
+    if initial is not None:
+        dataset = _inside(root, initial)
+        if not dataset.is_file() or dataset.suffix.lower() != ".csv":
+            raise ValueError("Initial dataset must be a CSV in the project.")
+        rows = _read_initial(dataset, charter)
+        if len(rows) > total - new:
+            raise ValueError("Initial dataset leaves less room than the authorized new measurement budget.")
+    policy = charter.get("policy", {})
+    if policy.get("type") not in {"random_search", "gp_expected_improvement", "codex_exec"}:
+        raise ValueError("Unsupported generic decision policy.")
+    if not isinstance(policy.get("seed"), int) or isinstance(policy["seed"], bool) or policy["seed"] < 0:
+        raise ValueError("Policy requires a nonnegative integer seed.")
+    authority = charter.get("authority", {})
+    if authority != {"execution": "local", "network_access": False, "remote_execution": False,
+                     "source_changes": False, "github_writes": False}:
+        raise ValueError("Generic campaign authority must be local measurement only.")
+    return charter
+
+
+def _read_initial(path: Path, charter: dict[str, Any]) -> list[dict[str, Any]]:
+    with path.open(newline="", encoding="utf-8-sig") as file:
+        reader = csv.DictReader(file)
+        required = set(charter["inputs"]) | set(charter["observations"])
+        if not required.issubset(reader.fieldnames or []):
+            raise ValueError("Initial dataset lacks required input or observation columns.")
+        rows = []
+        for raw in reader:
+            inputs = {key: _number(float(raw[key]), key) for key in charter["inputs"]}
+            _check_inputs(inputs, charter)
+            observations = {key: _number(float(raw[key]), key) for key in charter["observations"]}
+            rows.append({"inputs": inputs, "observations": observations, "source": "initial"})
+        return rows
+
+
+def _check_inputs(inputs: dict[str, Any], charter: dict[str, Any]) -> None:
+    if not isinstance(inputs, dict) or set(inputs) != set(charter["inputs"]):
+        raise ValueError("Decision inputs differ from approved controllable variables.")
+    for key, value in inputs.items():
+        low, high = charter["inputs"][key]
+        if not low <= _number(value, key) <= high:
+            raise ValueError(f"Input {key} is outside approved bounds.")
+
+
+def _state(root: Path, charter: dict[str, Any]) -> Path:
+    return root / "runs" / "_campaigns" / charter["charter_id"]
+
+
+def _fingerprints(root: Path, charter: dict[str, Any]) -> dict[str, str]:
+    config = root / "research-factory.toml"
+    measurement = tomllib.loads(config.read_text(encoding="utf-8"))["measurement"]
+    result = {"config": sha256_file(config), "measurement": sha256_file(_inside(root, measurement["command"][1]))}
+    if charter["initial_dataset"]:
+        result["initial_dataset"] = sha256_file(_inside(root, charter["initial_dataset"]))
+    return result
+
+
+def _events(root: Path, charter: dict[str, Any]) -> list[dict[str, Any]]:
+    path = _state(root, charter) / "events.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.is_file() else []
+
+
+def _append(root: Path, charter: dict[str, Any], event: dict[str, Any]) -> None:
+    path = _state(root, charter) / "events.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as file:
+        file.write(json.dumps({"at": _now(), **event}, ensure_ascii=False) + "\n")
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def approve_charter(path: Path, root: Path) -> Path:
+    charter = load_charter(path, root)
+    approval = _state(root, charter) / "charter.approval.json"
+    if approval.exists() or _events(root, charter):
+        raise ValueError("Charter already approved or used; choose a new charter ID.")
+    digest = sha256_file(path)
+    fingerprints = _fingerprints(root, charter)
+    print(f"Charter: {charter['charter_id']} | Goal: {charter['goal']['question']}")
+    print(f"Budget: {charter['budget']} | Policy: {charter['policy']['type']}")
+    print(f"SHA-256: {digest}")
+    print(f"Pinned project files: {json.dumps(fingerprints, sort_keys=True)}")
+    phrase = f"APPROVE CHARTER {charter['charter_id']} {digest[:12]}"
+    if input(f"Type exactly '{phrase}' to authorize this campaign: ").strip() != phrase:
+        raise ValueError("Approval was not recorded.")
+    _json(approval, {"charter_id": charter["charter_id"], "charter_sha256": digest,
+                     "fingerprints": fingerprints, "approved_at": _now(),
+                     "approved_by_local_account": getpass.getuser()})
+    return approval
+
+
+def _approval(path: Path, root: Path, charter: dict[str, Any]) -> dict[str, Any]:
+    approval = _state(root, charter) / "charter.approval.json"
+    if not approval.is_file():
+        raise ValueError("Charter is not approved. Use campaign approve first.")
+    record = json.loads(approval.read_text(encoding="utf-8"))
+    if (record.get("charter_id") != charter["charter_id"] or
+            record.get("charter_sha256") != sha256_file(path) or
+            record.get("fingerprints") != _fingerprints(root, charter)):
+        raise ValueError("Approved charter or measurement code changed; draft and approve a new charter.")
+    return record
+
+
+def _history(root: Path, charter: dict[str, Any], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows = _read_initial(_inside(root, charter["initial_dataset"]), charter) if charter["initial_dataset"] else []
+    started = [e["step"] for e in events if e.get("type") == "started"]
+    finished = [e["step"] for e in events if e.get("type") in {"completed", "failed"}]
+    if len(started) != len(set(started)) or len(finished) != len(set(finished)):
+        raise ValueError("Campaign ledger has duplicate step events.")
+    for event in events:
+        if event.get("type") != "completed":
+            continue
+        if event["step"] not in started:
+            raise ValueError("Completed step has no started event.")
+        path = _state(root, charter) / "steps" / f"{event['step']:04d}" / "result.json"
+        if not path.is_file() or sha256_file(path) != event["result_sha256"]:
+            raise ValueError("Completed measurement result is missing or changed.")
+        row = json.loads(path.read_text(encoding="utf-8"))
+        _check_inputs(row["inputs"], charter)
+        for key in charter["observations"]:
+            _number(row["observations"][key], key)
+        import mlflow
+        mlflow.set_tracking_uri(f"sqlite:///{(root / 'mlflow' / 'tracking.db').resolve().as_posix()}")
+        tracked = mlflow.get_run(event["mlflow_run_id"])
+        if tracked.info.status != "FINISHED" or tracked.data.tags.get("result_sha256") != event["result_sha256"]:
+            raise ValueError("MLflow result differs from local campaign evidence.")
+        rows.append(row)
+    return rows
+
+
+def _decision(charter: dict[str, Any], rows: list[dict[str, Any]], step: int, root: Path) -> dict[str, Any]:
+    policy = charter["policy"]
+    keys = list(charter["inputs"])
+    rng = random.Random(policy["seed"] + step)
+    bounds = charter["inputs"]
+    if policy["type"] == "codex_exec":
+        schema = {"type": "object", "properties": {"action": {"type": "string", "enum": ["measure", "stop"]},
+                  "inputs": {"type": "object", "properties": {k: {"type": "number"} for k in keys},
+                             "required": keys, "additionalProperties": False},
+                  "rationale": {"type": "string"}}, "required": ["action", "rationale"],
+                  "additionalProperties": False}
+        work = _state(root, charter) / "steps" / f"{step:04d}"
+        work.mkdir(parents=True, exist_ok=True)
+        _json(work / "decision-schema.json", schema)
+        evidence = {"goal": charter["goal"], "inputs": bounds, "observations": charter["observations"],
+                    "budget": charter["budget"], "measurements": rows, "next_step": step}
+        _json(work / "evidence.json", evidence)
+        prompt = ("You are the research decision agent. Read evidence.json. Return one next measurement "
+                  "inside the approved bounds, or stop with a concrete evidence-based rationale. "
+                  "Only the inputs are controllable; observed variables are not. Use the output schema. "
+                  "Do not run measurements or edit files.")
+        (work / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
+        result = subprocess.run(["codex", "exec", "-s", "read-only", "-C", str(work),
+                                 "--output-schema", str(work / "decision-schema.json"), "-o",
+                                 str(work / "decision.json"), prompt], capture_output=True, text=True,
+                                timeout=180, check=False)
+        (work / "decision.log").write_text(result.stderr[-10000:], encoding="utf-8")
+        (work / "decision.stdout.log").write_text(result.stdout[-10000:], encoding="utf-8")
+        if result.returncode:
+            raise RuntimeError(f"Codex decision failed with exit code {result.returncode}.")
+        decision = json.loads((work / "decision.json").read_text(encoding="utf-8"))
+    elif policy["type"] == "gp_expected_improvement" and len(rows) >= max(3, len(keys) + 1):
+        import numpy as np
+        from scipy.stats import norm
+        from sklearn.gaussian_process import GaussianProcessRegressor
+        from sklearn.gaussian_process.kernels import Matern, WhiteKernel
+        x = np.array([[row["inputs"][k] for k in keys] for row in rows], dtype=float)
+        y = np.array([row["observations"][charter["goal"]["objective"]["name"]] for row in rows], dtype=float)
+        if charter["goal"]["objective"]["direction"] == "minimize":
+            y = -y
+        scale = np.array([bounds[k][1] - bounds[k][0] for k in keys])
+        low = np.array([bounds[k][0] for k in keys])
+        model = GaussianProcessRegressor(kernel=Matern(nu=2.5) + WhiteKernel(noise_level=1e-8),
+                                         normalize_y=True, random_state=policy["seed"], optimizer=None)
+        model.fit((x - low) / scale, y)
+        candidates = np.array([[rng.random() for _ in keys] for _ in range(2048)])
+        mean, std = model.predict(candidates, return_std=True)
+        improvement = mean - max(y) - 0.01 * max(float(np.std(y)), 1e-6)
+        z = improvement / np.maximum(std, 1e-12)
+        ei = improvement * norm.cdf(z) + std * norm.pdf(z)
+        for index, point in enumerate(candidates):
+            if np.any(np.linalg.norm((x - low) / scale - point, axis=1) < 1e-6):
+                ei[index] = -1
+        chosen = candidates[int(np.argmax(ei))] * scale + low
+        decision = {"action": "measure", "inputs": dict(zip(keys, map(float, chosen))),
+                    "rationale": "Gaussian process expected improvement over observed objective values."}
+    else:
+        decision = {"action": "measure", "inputs": {k: rng.uniform(*bounds[k]) for k in keys},
+                    "rationale": "Seeded global exploration before surrogate fitting."}
+    if decision.get("action") not in {"measure", "stop"} or not isinstance(decision.get("rationale"), str) or not decision["rationale"].strip():
+        raise ValueError("Decision agent returned an invalid action or rationale.")
+    if decision["action"] == "measure":
+        _check_inputs(decision.get("inputs"), charter)
+    return decision
+
+
+def campaign_status(path: Path, root: Path) -> dict[str, Any]:
+    charter = load_charter(path, root)
+    approval_path = _state(root, charter) / "charter.approval.json"
+    if approval_path.exists():
+        _approval(path, root, charter)
+    events = _events(root, charter)
+    rows = _history(root, charter, events)
+    completed = sum(e.get("type") == "completed" for e in events)
+    started = {e["step"] for e in events if e.get("type") == "started"}
+    finished = {e["step"] for e in events if e.get("type") in {"completed", "failed"}}
+    name = charter["goal"]["objective"]["name"]
+    values = [row["observations"][name] for row in rows]
+    best = (min(values) if charter["goal"]["objective"]["direction"] == "minimize" else max(values)) if values else None
+    state = "stopped" if any(e.get("type") == "stopped" for e in events) else "failed" if any(e.get("type") == "failed" for e in events) else "interrupted" if started != finished else "complete" if any(e.get("type") == "decision_stop" for e in events) or completed >= charter["budget"]["max_new_measurements"] or len(rows) >= charter["budget"]["max_total_measurements"] else "ready_for_execution" if approval_path.exists() else "awaiting_approval"
+    return {"charter_id": charter["charter_id"], "status": state, "approved": approval_path.exists(),
+            "initial_measurements": len(rows) - completed, "completed_steps": completed,
+            "total_measurements": len(rows), "best_objective": best}
+
+
+def stop_campaign(path: Path, root: Path, reason: str) -> dict[str, Any]:
+    charter = load_charter(path, root)
+    if not reason.strip():
+        raise ValueError("Stop reason is required.")
+    if (_state(root, charter) / "run.lock").exists():
+        raise ValueError("Campaign has an active or unreconciled lock.")
+    _append(root, charter, {"type": "stopped", "reason": reason.strip(), "by": getpass.getuser()})
+    return campaign_status(path, root)
+
+
+def run_campaign(path: Path, root: Path, max_steps: int) -> dict[str, Any]:
+    charter = load_charter(path, root)
+    _positive(max_steps, "max_steps")
+    state = _state(root, charter)
+    state.mkdir(parents=True, exist_ok=True)
+    lock = state / "run.lock"
+    try:
+        with lock.open("x", encoding="utf-8") as file:
+            file.write(f"{os.getpid()} {_now()}\n")
+    except FileExistsError as error:
+        raise ValueError("Campaign has an active or unreconciled lock.") from error
+    try:
+        approval = _approval(path, root, charter)
+        for _ in range(max_steps):
+            _approval(path, root, charter)
+            status = campaign_status(path, root)
+            if status["status"] != "ready_for_execution":
+                break
+            step = status["completed_steps"] + 1
+            rows = _history(root, charter, _events(root, charter))
+            work = state / "steps" / f"{step:04d}"
+            work.mkdir(parents=True, exist_ok=True)
+            decision = _decision(charter, rows, step, root)
+            _json(work / "decision.json", decision)
+            if decision["action"] == "stop":
+                _append(root, charter, {"type": "decision_stop", "step": step,
+                                        "decision_sha256": sha256_file(work / "decision.json")})
+                break
+            request = {"schema_version": 1, "measurement_id": f"{charter['charter_id']}:{step}",
+                       "inputs": decision["inputs"]}
+            _json(work / "request.json", request)
+            _append(root, charter, {"type": "started", "step": step,
+                                    "decision_sha256": sha256_file(work / "decision.json"),
+                                    "request_sha256": sha256_file(work / "request.json")})
+            try:
+                config = tomllib.loads((root / "research-factory.toml").read_text(encoding="utf-8"))["measurement"]
+                cmd = [sys.executable if arg == "{python}" else str(work / "request.json") if arg == "{request}" else str(work / "response.json") if arg == "{response}" else str(_inside(root, arg)) for arg in config["command"]]
+                result = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
+                                        timeout=config["timeout_seconds"], check=False)
+                (work / "stdout.log").write_text(result.stdout[-10000:], encoding="utf-8")
+                (work / "stderr.log").write_text(result.stderr[-10000:], encoding="utf-8")
+                if result.returncode:
+                    raise RuntimeError(f"Measurement command exited {result.returncode}.")
+                response = json.loads((work / "response.json").read_text(encoding="utf-8"))
+                if response.get("measurement_id") != request["measurement_id"] or not isinstance(response.get("observations"), dict):
+                    raise ValueError("Measurement response ID or observations are invalid.")
+                observations = {key: _number(response["observations"][key], key) for key in charter["observations"]}
+                row = {"inputs": request["inputs"], "observations": observations, "source": "measured",
+                       "measurement_id": request["measurement_id"]}
+                _json(work / "result.json", row)
+                import mlflow
+                mlflow.set_tracking_uri(f"sqlite:///{(root / 'mlflow' / 'tracking.db').resolve().as_posix()}")
+                experiment_name = charter["experiment_id"] + "-schema2"
+                artifact_uri = (root / "mlflow" / "artifacts" / experiment_name).resolve().as_uri()
+                existing = mlflow.get_experiment_by_name(experiment_name)
+                if existing is None:
+                    mlflow.create_experiment(experiment_name, artifact_location=artifact_uri)
+                elif existing.artifact_location != artifact_uri:
+                    raise ValueError("MLflow experiment artifact location differs from this project.")
+                mlflow.set_experiment(experiment_name)
+                with mlflow.start_run(run_name=request["measurement_id"]) as run:
+                    for key, value in request["inputs"].items():
+                        mlflow.log_param(key, value)
+                    for key, value in observations.items():
+                        mlflow.log_metric(key, value)
+                    mlflow.set_tags({"charter_id": charter["charter_id"], "charter_sha256": approval["charter_sha256"],
+                                     "result_sha256": sha256_file(work / "result.json"), "step": str(step)})
+                    for artifact in ("request.json", "response.json", "result.json", "decision.json", "stdout.log", "stderr.log"):
+                        mlflow.log_artifact(str(work / artifact))
+                    for artifact in ("evidence.json", "prompt.txt", "decision.log", "decision.stdout.log"):
+                        if (work / artifact).is_file():
+                            mlflow.log_artifact(str(work / artifact))
+                    if charter["initial_dataset"]:
+                        mlflow.log_artifact(str(_inside(root, charter["initial_dataset"])), artifact_path="initial_data")
+                    run_id = run.info.run_id
+                _append(root, charter, {"type": "completed", "step": step, "mlflow_run_id": run_id,
+                                        "result_sha256": sha256_file(work / "result.json")})
+            except Exception as error:
+                _append(root, charter, {"type": "failed", "step": step, "error": f"{type(error).__name__}: {error}"})
+                raise
+        return campaign_status(path, root)
+    finally:
+        lock.unlink(missing_ok=True)
