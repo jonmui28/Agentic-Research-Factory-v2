@@ -1,8 +1,10 @@
 # Agentic Research Factory: Approach and Build Order
 
+> This document records the original prototype sequence. The implemented repository split is described in `README.md` and `docs/architecture.md`: the factory owns orchestration, while each problem has an independent Git repository and installed plugin. The folder sketch below is historical, not the current layout.
+
 ## Goal
 
-Build a research workflow that turns a researcher’s hypothesis and proposed method into a reviewed experimental plan, waits for explicit approval, runs a bounded experiment locally, saves reproducible outputs in this repository, tracks the run in MLflow, and updates the GitHub repository.
+Build a research workflow that turns a researcher’s hypothesis and proposed method into a reviewed experimental plan, waits for explicit approval, runs a bounded experiment locally, saves reproducible outputs in the project repository, tracks the run in MLflow, and records selected changes in the appropriate GitHub repository.
 
 The first version should prove this workflow with a small, deterministic local experiment. SSH control of an external machine and more complex optimization should come only after the local path is reliable.
 

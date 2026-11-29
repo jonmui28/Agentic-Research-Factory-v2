@@ -1,6 +1,0 @@
-[submodule "problems/P0"]
-	path = problems/P0
-	url = https://github.com/jonmui28/P0.git
-[submodule "problems/P1"]
-	path = problems/P1
-	url = https://github.com/jonmui28/P1.git
