@@ -85,6 +85,15 @@ Campaign proposals are saved under `runs/_campaigns/<charter-id>/proposals/`.
 Pass a saved `evidence.json` to `--evidence` to compare role settings on the
 same snapshot.
 
+For a separate follow-up to a finished campaign, set a prospective planning
+budget with `--follow-up-budget` and use `--max-iterations 3` to enable
+collaboration among the proposer, designer, and reviewer. An analyst first
+summarizes the parent evidence. Each planning pass proposes a candidate,
+drafts the experiment, and reviews the draft. If the review requests changes,
+the next pass receives the previous proposal, design, and review. Ready
+designs, requests for clarification, and exhausted budgets end the loop.
+The new measurement budget describes a proposal for researcher approval.
+
 The factory checks evidence citations, candidate IDs, declared measurement
 costs, and snapshot freshness. Each attempt records the analysis and decision
 along with role settings and raw responses. An `ask` or `stop` is advice for

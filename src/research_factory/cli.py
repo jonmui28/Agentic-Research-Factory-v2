@@ -282,7 +282,7 @@ def _experiment_publish_command(args: argparse.Namespace) -> int:
 
 def _proposal_command(args: argparse.Namespace) -> int:
     if args.evidence is not None:
-        if args.actions is not None or args.project_dir is not None:
+        if args.actions is not None or args.project_dir is not None or args.follow_up_budget is not None:
             raise ValueError("Frozen evidence already includes its action catalog and project context.")
         read_snapshot = lambda: read_replay(args.evidence.expanduser())
         output_root = args.output_dir or Path.cwd() / "runs" / "_proposals"
@@ -292,15 +292,20 @@ def _proposal_command(args: argparse.Namespace) -> int:
         charter_path = args.charter.expanduser().resolve()
         root = _project_root(charter_path, args.project_dir)
         charter = generic_campaign.load_charter(charter_path, root)
-        read_snapshot = lambda: campaign_evidence(charter_path, root, args.actions)
+        read_snapshot = lambda: campaign_evidence(
+            charter_path, root, args.actions, follow_up_budget=args.follow_up_budget,
+        )
         output_root = generic_campaign._state(root, charter) / "proposals"
     path, record = propose(read_snapshot, output_root.expanduser().resolve(),
-                           mode="replay" if args.evidence is not None else "campaign")
+                           mode="replay" if args.evidence is not None else "campaign",
+                           max_iterations=args.max_iterations)
     result = {"record": str(path), "status": record["status"]}
-    if record["status"] == "ready_for_review":
+    if record["status"] in {"ready_for_review", "needs_revision", "needs_clarification"}:
         result["decision"] = record["decision"]
+        if "iterations" in record:
+            result["completed_iterations"] = len(record["iterations"])
         print(json.dumps(result, indent=2))
-        return 0
+        return 0 if record["status"] == "ready_for_review" else 2
     result["error"] = record["error"]
     print(json.dumps(result, indent=2), file=sys.stderr)
     return 1
@@ -419,6 +424,10 @@ def build_parser() -> argparse.ArgumentParser:
     proposal.add_argument("--project-dir", type=Path, help="Problem root for a live charter.")
     proposal.add_argument("--actions", type=Path, help="Project-local JSON catalog of candidate actions for a live charter.")
     proposal.add_argument("--output-dir", type=Path, help="Output directory for frozen evidence replays.")
+    proposal.add_argument("--follow-up-budget", type=int,
+                          help="Prospective measurement budget for a separate, unapproved experiment.")
+    proposal.add_argument("--max-iterations", type=int,
+                          help="Enable proposer, designer, and reviewer collaboration with this pass limit.")
     proposal.set_defaults(handler=_proposal_command)
     return parser
 

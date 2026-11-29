@@ -35,6 +35,14 @@ def _validate_design(design: dict, methods: list[str], max_measurements: int | N
         raise ValueError("Draft design measurement budget is outside the requested limits.")
 
 
+def review_status(review: dict) -> str:
+    if review["unresolved_questions"]:
+        return "needs_clarification"
+    if review["verdict"] == "revise" or review["requested_changes"]:
+        return "needs_revision"
+    return "ready_for_review"
+
+
 def draft_design(
     request: ResearchRequest,
     available_methods: list[str],
@@ -106,12 +114,7 @@ def draft_design(
                 "brief": brief, "design": design,
                 "previous_review": revision["previous_review"] if revision else None,
             }, number)
-            if review["unresolved_questions"]:
-                status = "needs_clarification"
-            elif review["verdict"] == "revise" or review["requested_changes"]:
-                status = "needs_revision"
-            else:
-                status = "ready_for_review"
+            status = review_status(review)
             entry.update(review=review, status=status)
             record.update(design=design, review=review, status=status)
             save_role_record(path, record)

@@ -12,6 +12,7 @@ from uuid import uuid4
 from . import generic_campaign as campaign
 from .approval import sha256_file
 from .model_roles import invoke_role, save_role_record
+from .planning import _validate_design, review_status
 from .role_contracts import Evidence
 
 
@@ -28,7 +29,8 @@ def read_replay(path: Path) -> Evidence:
     return _snapshot(json.loads(path.read_text(encoding="utf-8-sig")))
 
 
-def campaign_evidence(charter_path: Path, root: Path, actions_path: Path | None) -> Evidence:
+def campaign_evidence(charter_path: Path, root: Path, actions_path: Path | None,
+                      *, follow_up_budget: int | None = None) -> Evidence:
     charter = campaign.load_charter(charter_path, root)
     state = campaign._state(root, charter)
     if (state / "run.lock").exists():
@@ -61,11 +63,17 @@ def campaign_evidence(charter_path: Path, root: Path, actions_path: Path | None)
         if not path.is_relative_to(root.resolve()):
             raise ValueError("Candidate action file must be in the problem repository.")
         actions = json.loads(path.read_text(encoding="utf-8-sig"))
+    context = {"charter_id": charter["charter_id"], "charter_sha256": digest,
+               "objective": charter["goal"]["objective"], "inputs": charter["inputs"]}
+    if follow_up_budget is not None:
+        if follow_up_budget < 1 or not completed:
+            raise ValueError("A follow-up needs a positive planning budget and recorded measurements.")
+        context.update(parent_remaining_measurements=remaining, proposed_follow_up_only=True)
+        remaining = follow_up_budget
     return _snapshot({
         "schema_version": 1, "source": "campaign", "question": charter["goal"]["question"],
         "remaining_measurements": remaining, "evidence": items, "actions": actions,
-        "context": {"charter_id": charter["charter_id"], "charter_sha256": digest,
-                    "objective": charter["goal"]["objective"], "inputs": charter["inputs"]},
+        "context": context,
     })
 
 
@@ -106,7 +114,10 @@ def _check_decision(decision: dict, snapshot: Evidence, known_ids: set[str]) -> 
 
 
 def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
-            mode: Literal["campaign", "replay"] = "replay") -> tuple[Path, dict]:
+            mode: Literal["campaign", "replay"] = "replay",
+            max_iterations: int | None = None) -> tuple[Path, dict]:
+    if max_iterations is not None and max_iterations < 1:
+        raise ValueError("--max-iterations must be positive.")
     snapshot = read_snapshot()
     digest = _digest(snapshot)
     payload = snapshot.model_dump(mode="json")
@@ -116,24 +127,82 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
     traces: list[dict] = []
     record = {"schema_version": 1, "evidence_mode": mode, "snapshot_sha256": digest, "created_at": campaign._now(),
               "status": "pending", "invocations": traces, "execution_authorized": False}
+    iterations: list[dict] = []
+    if max_iterations is not None:
+        record.update(schema_version=2, iterations=iterations, max_iterations=max_iterations)
     campaign._json(directory / "evidence.json", payload)
     save_role_record(path, record)
+
+    def run_role(role: str, role_payload: dict, number: int | None = None) -> dict:
+        trace = {"iteration": number} if max_iterations is not None else {}
+        traces.append(trace)
+        try:
+            return invoke_role(role, role_payload, trace)
+        finally:
+            save_role_record(path, record)
+
     try:
         known_ids = {item.id for item in snapshot.evidence}
-        traces.append({})
-        analysis = invoke_role("results_analyst", payload, traces[-1])
+        analysis = run_role("results_analyst", payload)
         record["analysis"] = analysis
         for finding in analysis["findings"]:
             _check_citations(finding["evidence_ids"], known_ids, required=True)
         save_role_record(path, record)
-        traces.append({})
-        decision = invoke_role("next_step_proposer", {"snapshot": payload, "analysis": analysis}, traces[-1])
-        record["decision"] = decision
-        _check_decision(decision, snapshot, known_ids)
+        revision = None
+        status = "ready_for_review"
+        for number in range(1, (max_iterations or 1) + 1):
+            decision = run_role("next_step_proposer", {
+                "snapshot": payload, "analysis": analysis, "revision": revision,
+            }, number)
+            record["decision"] = decision
+            _check_decision(decision, snapshot, known_ids)
+            if max_iterations is None:
+                break
+            entry = {"number": number, "decision": decision, "status": "pending"}
+            iterations.append(entry)
+            if decision["action"] != "propose":
+                status = "needs_clarification" if decision["action"] == "ask" else "ready_for_review"
+                entry["status"] = status
+                break
+            candidate = next(item for item in snapshot.actions if item.id == decision["candidate_id"])
+            cited = [item for item in payload["evidence"] if item["id"] in decision["evidence_ids"]]
+            evidence_context = json.dumps({"evidence": cited, "analysis": analysis}, ensure_ascii=False)
+            brief = {
+                "question": candidate.description,
+                "hypotheses": decision["expected_outcomes"],
+                "constraints": [
+                    f"Candidate parameters: {candidate.model_dump_json()}",
+                    f"Use at most {candidate.measurement_cost} new measurements. Separate approval is required.",
+                    "The draft measurement_budget counts new calls only. Report any reused data separately.",
+                    f"Proposer rationale: {decision['rationale']}",
+                    f"Cited prior measurements and analysis: {evidence_context}",
+                ],
+                "open_questions": [],
+            }
+            same_candidate = revision and revision["previous_decision"]["candidate_id"] == candidate.id
+            design_revision = ({key: revision[key] for key in ("previous_design", "previous_review")}
+                               if same_candidate else None)
+            design = run_role("experimental_designer", {
+                "brief": brief, "available_methods": [], "revision": design_revision,
+            }, number)
+            entry["design"] = design
+            _validate_design(design, [], candidate.measurement_cost)
+            review = run_role("plan_reviewer", {
+                "brief": brief, "design": design,
+                "previous_review": revision["previous_review"] if same_candidate else None,
+            }, number)
+            status = review_status(review)
+            entry.update(review=review, status=status)
+            save_role_record(path, record)
+            if status != "needs_revision":
+                break
+            revision = {"previous_decision": decision, "previous_design": design, "previous_review": review}
         if _digest(read_snapshot()) != digest:
             raise ValueError("Evidence changed during proposal generation. Request a new proposal.")
-        record["status"] = "ready_for_review"
+        record["status"] = status
     except (OSError, RuntimeError, ValueError) as error:
+        if iterations and iterations[-1]["status"] == "pending":
+            iterations[-1].update(status="rejected", error=str(error))
         record.update(status="rejected", error=str(error))
     save_role_record(path, record)
     return path, record

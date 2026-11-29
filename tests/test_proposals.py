@@ -102,6 +102,26 @@ class ProposalTests(unittest.TestCase):
             self.assertEqual(record["invocations"][0]["id"], "results_analyst")
             self.assertTrue(path.is_file())
 
+    def test_collaborative_follow_up_feeds_revision_to_proposer_and_designer(self):
+        snapshot = read_replay(FIXTURE)
+        draft = {"methods": ["differential evolution"], "controls": [],
+                 "primary_metric": "Best objective", "measurement_budget": 250, "stopping_rule": "250 evaluations"}
+        revision = {"verdict": "revise", "findings": [], "requested_changes": ["Fix the seed."],
+                    "unresolved_questions": []}
+        updated = {**draft, "controls": ["Use seed 23."]}
+        ready = {**revision, "verdict": "ready", "requested_changes": []}
+        responses = [ANALYSIS, DECISION, draft, revision, DECISION, updated, ready]
+        with tempfile.TemporaryDirectory() as temp:
+            with patch("research_factory.proposals.invoke_role", side_effect=responses) as invoke:
+                _, record = propose(lambda: snapshot, Path(temp), max_iterations=3)
+            self.assertEqual(record["status"], "ready_for_review")
+            self.assertFalse(record["execution_authorized"])
+            self.assertEqual([entry["status"] for entry in record["iterations"]],
+                             ["needs_revision", "ready_for_review"])
+            self.assertEqual(invoke.call_args_list[4].args[1]["revision"]["previous_review"], revision)
+            self.assertEqual(invoke.call_args_list[5].args[1]["revision"]["previous_design"], draft)
+            self.assertEqual(invoke.call_count, 7)
+
     def test_invalid_model_json_is_saved_without_accepting_decision(self):
         snapshot = read_replay(FIXTURE)
 
