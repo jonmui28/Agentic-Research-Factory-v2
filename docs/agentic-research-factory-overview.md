@@ -8,6 +8,14 @@ Agentic Research Factory is a reusable, approval-gated workflow for **local, bou
 
 The current system is **not yet an autonomous research campaign coordinator**. It does not receive a goal and then independently decide how many experiments to run or when to stop. Its named agent roles are deterministic Python functions and project-plugin methods; no model provider or independent LLM agent runtime is configured. A researcher still approves each individual plan before execution. The [agentic campaign implementation plan](agentic_campaign_plan.md) specifies how to add bounded delegated authority and evidence-driven `run`, `stop`, or `escalate` decisions.
 
+## Research goal and future campaign charter
+
+A goal such as “determine whether this optimization approach outperforms the baseline; if it does not, identify a plausible mechanism and test it” is enough for an analyst to propose useful next experiments. Before the factory can execute those proposals autonomously, the researcher must approve a bounded charter. It defines the objective and direction, a fair baseline comparison (including evaluation budget and replication), permitted diagnostic and method changes, total resources, stopping conditions, and actions that need further review. The researcher can delegate a class of local experiments without preselecting every branch of the methodology.
+
+The intended decision loop tests the comparison first, then investigates competing explanations when performance is poor or uncertain. An agent might propose a replicate to assess run-to-run variation, a surrogate prediction check, or a controlled change to the search strategy. It should state what each experiment would distinguish, what result would change its assessment, and what remains uncertain. A mechanistic conclusion needs evidence from discriminating tests; a single disappointing optimization trace is insufficient.
+
+The future coordinator will preserve the charter, evidence snapshots, decisions, and stop state across sessions. Codex is a candidate reasoning harness for a model-backed analyst and, when useful, specialized reviewers. The factory's validator and problem plugin will check whether a proposed action is executable and within the approved charter before the local runner starts. Proposals for novel code, widened scope, or remote work require the charter's escalation path. The current CLI does not invoke Codex or run this loop.
+
 ## Repositories and responsibilities
 
 ```text
@@ -51,6 +59,8 @@ The executable plugins are trusted installed Python code running in the current 
 The files under [`agents/`](../agents/) describe research roles and output expectations. The CLI does **not** automatically load those Markdown files as model prompts or launch separate agent processes. At runtime, [`research_factory.agents`](../src/research_factory/agents.py) calls deterministic intake, reviewer, designer, proposer, and analyst functions, which delegate problem-specific decisions to the installed plugin.
 
 P0's rule narrows uniform-search bounds around the previous best point. P1's predeclared rule switches from global uniform sampling to differential evolution when the best Ackley objective exceeds 1.0; at or below 1.0 it proposes local refinement. These are **data-dependent, fixed rules**, not a model discovering a new scientific mechanism. MLflow stores evidence; it does not train the agents. Codex can analyze results and write GitHub tickets in a conversation, but that work is currently outside the CLI's automatic loop.
+
+For a model-backed campaign, “learning” means revising explanations and next-step choices from recorded evidence, not retraining model weights. Genuine methodology adaptation also requires an interface for the analyst to propose diagnostic or method changes beyond the current one-suggestion rule, plus project-specific validation of those proposals. Independent subagents are optional; a single coordinator can make the first decisions and delegate focused analyses when they add value.
 
 ## Verified P0/P1 architecture check
 
