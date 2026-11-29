@@ -97,10 +97,10 @@ the relevant reference material into a project text file first.
 - `policy`: `random_search`, `gp_expected_improvement`, or `codex_exec`, with a seed.
 - `authority`: the current local, no network, no source changes profile.
 
-For the proposed P2 campaign, the charter would list only `x2` under
-`inputs`, list `x1` and `y` under `observations`, point to a CSV of 10 measured
-triples, and set `max_total_measurements` to 60 and
-`max_new_measurements` to 50. The objective is `y` with direction `maximize`.
+For P2, the charter lists only `x2` under `inputs`, lists `x1` and `y`
+under `observations`, points to a CSV of five measured triples, and sets
+`max_total_measurements` to 30 and `max_new_measurements` to 25. The objective
+is `y` with direction `maximize`.
 The hidden function `g` remains part of the measurement operation; it is not
 given to the decision policy as data.
 
@@ -129,3 +129,20 @@ Local result files live in the problem repo's ignored `runs/` directory.
 New problems record metrics and artifacts under their own experiment on the
 [shared MLflow server](experiment_tracking.md).
 Git commits and issues document methods and changes between campaigns.
+
+## Review an experiment log
+
+Each executed charter has its own Markdown log at
+`runs/_campaigns/<charter-id>/<charter-id>.md`. Use a new charter ID for a
+new experiment. The campaign commands refresh only the log for the selected
+charter. Put the research question in the charter, add `goal.hypothesis` if
+you have a hypothesis, and describe the methods in the problem and protocol
+notes. The log captures those notes on its first render.
+
+After a live `campaign propose` call, the log adds the analysis and follow-up
+recommendation when the proposal matches the campaign's recorded evidence.
+To rebuild a report from existing records, run:
+
+```powershell
+research-factory campaign report --charter campaigns/charter.json
+```

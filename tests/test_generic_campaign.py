@@ -12,6 +12,7 @@ from unittest.mock import patch
 from research_factory import __version__, tracking
 from research_factory.approval import sha256_file
 from research_factory.cli import build_parser
+from research_factory.experiment_report import render_experiment_report
 from research_factory.generic_campaign import load_charter, run_campaign
 from research_factory.proposals import read_replay
 import research_factory.generic_campaign as generic_campaign
@@ -127,12 +128,45 @@ with patch("research_factory.experiment_tracking._publish", side_effect=fake_iss
             self.assertEqual(status["total_measurements"], 4)
             self.assertEqual(status["status"], "complete")
             self.assertEqual(status["github_issue"], "https://github.com/test-owner/test-problem/issues/1")
+            report = Path(status["experiment_report"])
+            self.assertEqual(report, state / "test-campaign.md")
+            self.assertIn("## Experiment design", report.read_text(encoding="utf-8"))
             self.assertTrue((project / "mlflow" / "tracking.db").is_file())
             self.assertTrue((state / "steps" / "0002" / "result.json").is_file())
             events = [json.loads(line) for line in (state / "events.jsonl").read_text(encoding="utf-8").splitlines()]
             summary = (state / "published-summary.md").read_text(encoding="utf-8")
             for event in (e for e in events if e["type"] == "completed"):
                 self.assertRegex(summary, rf"http://127\.0\.0\.1:5000/#/experiments/\d+/runs/{event['mlflow_run_id']}")
+
+    def test_experiments_get_separate_reports_and_keep_their_protocol(self):
+        with tempfile.TemporaryDirectory() as temp:
+            charter_path = self._project(Path(temp))
+            root = charter_path.parents[1]
+            charter = json.loads(charter_path.read_text(encoding="utf-8"))
+            row = {"inputs": {"x2": 0.5}, "observations": {"x1": 1, "y": 4}}
+            status = {"status": "complete", "completed_steps": 1, "total_measurements": 1}
+            reports = []
+            for name in ("first-experiment", "second-experiment"):
+                charter["charter_id"] = name
+                charter["goal"]["hypothesis"] = f"Hypothesis for {name}"
+                path = charter_path.with_name(f"{name}.json")
+                path.write_text(json.dumps(charter), encoding="utf-8")
+                (root / "protocol.md").write_text(f"Protocol for {name}", encoding="utf-8")
+                state = generic_campaign._state(root, charter)
+                generic_campaign._append(root, charter, {"type": "started", "step": 1})
+                generic_campaign._append(root, charter, {"type": "completed", "step": 1,
+                                                        "mlflow_run_id": "run", "result_sha256": "hash"})
+                with patch("research_factory.experiment_report.campaign._history", return_value=[row]):
+                    report = render_experiment_report(path, root, status)
+                self.assertEqual(report, state / f"{name}.md")
+                reports.append((path, report, name))
+            path, report, name = reports[0]
+            with patch("research_factory.experiment_report.campaign._history", return_value=[row]):
+                render_experiment_report(path, root, status)
+            for _, report, name in reports:
+                text = report.read_text(encoding="utf-8")
+                self.assertIn(f"Hypothesis for {name}", text)
+                self.assertIn(f"Protocol for {name}", text)
 
     def test_approved_measurement_source_is_immutable(self):
         with tempfile.TemporaryDirectory() as temp:

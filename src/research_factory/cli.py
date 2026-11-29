@@ -14,6 +14,7 @@ from typing import Any
 from . import __version__
 from .agents import create_plan, intake_agent, is_supported_experiment, validate_plan
 from .approval import sha256_file, write_approval
+from .experiment_report import render_experiment_report
 from .experiment_tracking import load_tracking, publish_campaign, publish_run
 from . import generic_campaign
 from .measurement_draft import draft_measurement
@@ -222,6 +223,12 @@ def _campaign_command(args: argparse.Namespace) -> int:
         raise ValueError("Campaign schema 1 is historical. Migrate to generic schema 2 before approval or execution.")
     charter = service.load_charter(charter_path, project_root)
     _check_project_plugin(project_root, charter["experiment_id"])
+    if args.campaign_command == "report":
+        path = render_experiment_report(charter_path, project_root)
+        if path is None:
+            raise ValueError("Save an experiment report after its first measurement step starts.")
+        print(json.dumps({"experiment_report": str(path)}, indent=2))
+        return 0
     tracking = None
     if charter["authority"]["github_writes"] and args.campaign_command != "status":
         tracking = load_tracking(project_root)
@@ -245,6 +252,7 @@ def _campaign_command(args: argparse.Namespace) -> int:
         except Exception:
             if tracking:
                 _publish_after_run(lambda: publish_campaign(charter_path, project_root, tracking))
+            _refresh_experiment_report(charter_path, project_root)
             raise
     else:
         status = service.stop_campaign(charter_path, project_root, args.reason)
@@ -252,6 +260,8 @@ def _campaign_command(args: argparse.Namespace) -> int:
         issue = _publish_after_run(lambda: publish_campaign(charter_path, project_root, tracking))
         if issue:
             status["github_issue"] = issue
+    if report := _refresh_experiment_report(charter_path, project_root, status):
+        status["experiment_report"] = str(report)
     print(json.dumps(status, indent=2))
     return 0
 
@@ -261,6 +271,15 @@ def _publish_after_run(publish):
         return publish()
     except Exception as error:
         print(f"Warning: GitHub publication failed. Retry with experiment publish. {error}", file=sys.stderr)
+        return None
+
+
+def _refresh_experiment_report(charter: Path, root: Path, status: dict | None = None) -> Path | None:
+    try:
+        return render_experiment_report(charter, root, status)
+    except Exception as error:
+        print(f"Warning: experiment report could not be refreshed. Retry with campaign report. {error}",
+              file=sys.stderr)
         return None
 
 
@@ -300,6 +319,9 @@ def _proposal_command(args: argparse.Namespace) -> int:
                            mode="replay" if args.evidence is not None else "campaign",
                            max_iterations=args.max_iterations)
     result = {"record": str(path), "report": str(path.with_suffix(".md")), "status": record["status"]}
+    if args.charter is not None:
+        if experiment_report := _refresh_experiment_report(charter_path, root):
+            result["experiment_report"] = str(experiment_report)
     if record["status"] in {"ready_for_review", "needs_revision", "needs_clarification"}:
         result["decision"] = record["decision"]
         if "iterations" in record:
@@ -406,7 +428,7 @@ def build_parser() -> argparse.ArgumentParser:
     design.add_argument("--max-iterations", type=int, default=1,
                         help="Maximum designer and reviewer passes including the first pass (default: 1).")
     design.set_defaults(handler=_design_command)
-    for command in ("validate", "approve", "status", "run", "stop"):
+    for command in ("validate", "approve", "status", "run", "stop", "report"):
         subcommand = campaign_commands.add_parser(command)
         subcommand.add_argument("--charter", type=Path, required=True, help="Versioned charter JSON in the problem repo.")
         subcommand.add_argument("--project-dir", type=Path, help="Research project root; defaults to charter's Git repo.")
