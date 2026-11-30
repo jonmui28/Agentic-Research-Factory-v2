@@ -152,10 +152,11 @@ class TrackingExperiment:
             raise
 
 
-def prepare_tracking(root: Path, study_id: str, *, exact_plan: bool = False) -> TrackingExperiment:
+def prepare_tracking(root: Path, study_id: str, *, exact_plan: bool = False,
+                     private: bool = False) -> TrackingExperiment:
     from mlflow.exceptions import MlflowException
 
-    shared = project_tracking(root)
+    shared = None if private else project_tracking(root)
     if shared:
         uri = shared.uri
         _assert_server(uri)

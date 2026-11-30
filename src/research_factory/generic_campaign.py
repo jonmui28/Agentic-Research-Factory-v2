@@ -114,16 +114,31 @@ def load_charter(path: Path, project_root: Path) -> dict[str, Any]:
     if new > total:
         raise ValueError("New measurement budget exceeds total budget.")
     initial = charter.get("initial_dataset")
+    execution = charter.get("execution")
+    if execution is not None and (not isinstance(execution, dict)
+                                  or set(execution) - {"backend", "initialize", "score"}
+                                  or execution.get("backend") != "ssh_slurm"):
+        raise ValueError("Execution must use the ssh_slurm backend with optional initialize and score scripts.")
+    if execution:
+        for key in ("initialize", "score"):
+            if key in execution and (not isinstance(execution[key], str)
+                                     or not _inside(root, execution[key]).is_file()
+                                     or Path(execution[key]).suffix != ".py"):
+                raise ValueError(f"Execution {key} must name a project-local Python script.")
+        if execution.get("initialize") and (not initial or total <= new):
+            raise ValueError("An initializer needs a dataset path and a positive starting budget.")
     if initial is not None:
         dataset = _inside(root, initial)
-        if not dataset.is_file() or dataset.suffix.lower() != ".csv":
+        if dataset.suffix.lower() != ".csv" or (not dataset.is_file() and not (execution or {}).get("initialize")):
             raise ValueError("Initial dataset must be a CSV in the project.")
-        rows = _read_initial(dataset, charter)
+        rows = _read_initial(dataset, charter) if dataset.is_file() else []
         if len(rows) > total - new:
             raise ValueError("Initial dataset leaves less room than the authorized new measurement budget.")
     policy = charter.get("policy", {})
     if policy.get("type") not in {"random_search", "gp_expected_improvement", "codex_exec"}:
         raise ValueError("Unsupported generic decision policy.")
+    if execution and policy["type"] == "codex_exec":
+        raise ValueError("SSH workers use a numerical policy. Model roles run on the coordinating machine.")
     if "gp_length_scale" in policy and (
         policy["type"] != "gp_expected_improvement"
         or policy["gp_length_scale"] not in ("fixed_shared", "fit_shared")
@@ -133,9 +148,10 @@ def load_charter(path: Path, project_root: Path) -> dict[str, Any]:
         raise ValueError("Policy requires a nonnegative integer seed.")
     authority = charter.get("authority", {})
     if (not isinstance(authority, dict) or type(authority.get("github_writes")) is not bool
-            or authority != {"execution": "local", "network_access": False, "remote_execution": False,
+            or authority != {"execution": "ssh_slurm" if execution else "local", "network_access": False,
+                             "remote_execution": bool(execution),
                              "source_changes": False, "github_writes": authority["github_writes"]}):
-        raise ValueError("Charter authority must specify local measurement and a GitHub publication choice.")
+        raise ValueError("Charter authority must match the execution backend and specify a GitHub publication choice.")
     return charter
 
 
@@ -175,7 +191,13 @@ def _fingerprints(root: Path, charter: dict[str, Any]) -> dict[str, str]:
               "framework_tracking": sha256_file(Path(tracking.__file__))}
     for source in measurement.get("source_files", []):
         result[f"source:{source}"] = sha256_file(_inside(root, source))
-    if charter["initial_dataset"]:
+    execution = charter.get("execution", {})
+    if execution:
+        result["framework_ssh"] = sha256_file(Path(__file__).with_name("ssh_campaign.py"))
+        for key in ("initialize", "score"):
+            if key in execution:
+                result[f"execution:{key}"] = sha256_file(_inside(root, execution[key]))
+    if charter["initial_dataset"] and not execution.get("initialize"):
         result["initial_dataset"] = sha256_file(_inside(root, charter["initial_dataset"]))
     return result
 
@@ -194,24 +216,39 @@ def _append(root: Path, charter: dict[str, Any], event: dict[str, Any]) -> None:
         os.fsync(file.fileno())
 
 
-def approve_charter(path: Path, root: Path) -> Path:
+def approve_charter(path: Path, root: Path, *, remote_target: dict | None = None) -> Path:
     charter = load_charter(path, root)
     approval = _state(root, charter) / "charter.approval.json"
     if approval.exists() or _events(root, charter):
         raise ValueError("Charter already approved or used; choose a new charter ID.")
     digest = sha256_file(path)
     fingerprints = _fingerprints(root, charter)
+    if bool(charter.get("execution")) != bool(remote_target):
+        raise ValueError("SSH charter approval must record a worker target.")
     print(f"Charter: {charter['charter_id']} | Goal: {charter['goal']['question']}")
     print(f"Budget: {charter['budget']} | Policy: {charter['policy']['type']}")
     print(f"SHA-256: {digest}")
     print(f"Pinned project files: {json.dumps(fingerprints, sort_keys=True)}")
-    phrase = f"APPROVE CHARTER {charter['charter_id']} {digest[:12]}"
+    if remote_target:
+        print(f"SSH worker target: {json.dumps(remote_target, sort_keys=True)}")
+    phrase = approval_phrase(charter, digest, remote_target, fingerprints)
     if input(f"Type exactly '{phrase}' to authorize this campaign: ").strip() != phrase:
         raise ValueError("Approval was not recorded.")
     _json(approval, {"charter_id": charter["charter_id"], "charter_sha256": digest,
                      "fingerprints": fingerprints, "approved_at": _now(),
-                     "approved_by_local_account": getpass.getuser()})
+                     "approved_by_local_account": getpass.getuser(),
+                     **({"remote_target": remote_target} if remote_target else {})})
     return approval
+
+
+def approval_phrase(charter: dict, digest: str, remote_target: dict | None = None,
+                    fingerprints: dict | None = None) -> str:
+    if remote_target:
+        import hashlib
+
+        approved = {"charter_sha256": digest, "target": remote_target, "files": fingerprints}
+        digest = hashlib.sha256(json.dumps(approved, sort_keys=True).encode()).hexdigest()
+    return f"APPROVE CHARTER {charter['charter_id']} {digest[:12]}"
 
 
 def _approval(path: Path, root: Path, charter: dict[str, Any], *,
@@ -224,14 +261,28 @@ def _approval(path: Path, root: Path, charter: dict[str, Any], *,
         raise ValueError("Approved charter changed; use the originally approved charter.")
     if verify_current_environment and record.get("fingerprints") != _fingerprints(root, charter):
         raise ValueError("Approved charter or measurement code changed; draft and approve a new charter.")
-    if not verify_current_environment and (initial := charter.get("initial_dataset")):
+    if (not verify_current_environment and not charter.get("execution", {}).get("initialize")
+            and (initial := charter.get("initial_dataset"))):
         if record["fingerprints"].get("initial_dataset") != sha256_file(_inside(root, initial)):
             raise ValueError("The initial dataset differs from the approved experiment.")
     return record
 
 
-def _history(root: Path, charter: dict[str, Any], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    rows = _read_initial(_inside(root, charter["initial_dataset"]), charter) if charter["initial_dataset"] else []
+def _history(root: Path, charter: dict[str, Any], events: list[dict[str, Any]], *,
+             verify_tracking: bool = True) -> list[dict[str, Any]]:
+    rows = []
+    if charter["initial_dataset"]:
+        dataset = _inside(root, charter["initial_dataset"])
+        if charter.get("execution", {}).get("initialize"):
+            initialized = [event for event in events if event["type"] == "initialized"]
+            if initialized:
+                if len(initialized) != 1 or sha256_file(dataset) != initialized[0]["dataset_sha256"]:
+                    raise ValueError("Generated initial dataset differs from the campaign ledger.")
+                rows = _read_initial(dataset, charter)
+                if len(rows) != charter["budget"]["max_total_measurements"] - charter["budget"]["max_new_measurements"]:
+                    raise ValueError("Generated initial dataset differs from the approved starting budget.")
+        else:
+            rows = _read_initial(dataset, charter)
     started = [e["step"] for e in events if e.get("type") == "started"]
     finished = [e["step"] for e in events if e.get("type") in {"completed", "failed"}]
     if len(started) != len(set(started)) or len(finished) != len(set(finished)):
@@ -249,12 +300,13 @@ def _history(root: Path, charter: dict[str, Any], events: list[dict[str, Any]]) 
         _check_inputs(row["inputs"], charter)
         for key in charter["observations"]:
             _number(row["observations"][key], key)
-        uri = event.get("mlflow_tracking_uri")
-        if uri not in clients:
-            clients[uri] = tracking.recorded_client(root, uri)
-        tracked = tracking.get_run(clients[uri], event["mlflow_run_id"])
-        if tracked.info.status != "FINISHED" or tracked.data.tags.get("result_sha256") != event["result_sha256"]:
-            raise ValueError("MLflow result differs from local campaign evidence.")
+        if verify_tracking:
+            uri = event.get("mlflow_tracking_uri")
+            if uri not in clients:
+                clients[uri] = tracking.recorded_client(root, uri)
+            tracked = tracking.get_run(clients[uri], event["mlflow_run_id"])
+            if tracked.info.status != "FINISHED" or tracked.data.tags.get("result_sha256") != event["result_sha256"]:
+                raise ValueError("MLflow result differs from local campaign evidence.")
         rows.append(row)
     return rows
 
@@ -377,12 +429,30 @@ def stop_campaign(path: Path, root: Path, reason: str) -> dict[str, Any]:
         raise ValueError("Stop reason is required.")
     if (_state(root, charter) / "run.lock").exists():
         raise ValueError("Campaign has an active or unreconciled lock.")
+    if charter.get("execution") and (_state(root, charter) / "ssh-job.json").exists():
+        raise ValueError("A Slurm job has been submitted for this charter. Inspect its scheduler state before stopping.")
     _append(root, charter, {"type": "stopped", "reason": reason.strip(), "by": getpass.getuser()})
     return campaign_status(path, root)
 
 
-def run_campaign(path: Path, root: Path, max_steps: int) -> dict[str, Any]:
+def _initialize(path: Path, root: Path, charter: dict, script: str) -> None:
+    events = _events(root, charter)
+    if any(event["type"] == "initialized" for event in events):
+        return
+    dataset = _inside(root, charter["initial_dataset"])
+    if events or dataset.exists():
+        raise ValueError("Initial measurements must be generated in a fresh worker directory.")
+    subprocess.run([sys.executable, str(_inside(root, script)), str(path)], cwd=root, check=True)
+    rows = _read_initial(dataset, charter)
+    if len(rows) != charter["budget"]["max_total_measurements"] - charter["budget"]["max_new_measurements"]:
+        raise ValueError("The initializer produced a different number of observations than approved.")
+    _append(root, charter, {"type": "initialized", "dataset_sha256": sha256_file(dataset)})
+
+
+def run_campaign(path: Path, root: Path, max_steps: int, *, remote_worker: bool = False) -> dict[str, Any]:
     charter = load_charter(path, root)
+    if bool(charter.get("execution")) != remote_worker:
+        raise ValueError("Use the approved SSH launcher for a remote charter.")
     _positive(max_steps, "max_steps")
     state = _state(root, charter)
     state.mkdir(parents=True, exist_ok=True)
@@ -394,7 +464,9 @@ def run_campaign(path: Path, root: Path, max_steps: int) -> dict[str, Any]:
         raise ValueError("Campaign has an active or unreconciled lock.") from error
     try:
         approval = _approval(path, root, charter)
-        experiment = None
+        experiment = tracking.prepare_tracking(root, charter["experiment_id"], private=True) if remote_worker else None
+        if remote_worker and (script := charter["execution"].get("initialize")):
+            _initialize(path, root, charter, script)
         for _ in range(max_steps):
             _approval(path, root, charter)
             status = campaign_status(path, root)

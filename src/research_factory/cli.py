@@ -16,7 +16,7 @@ from .agents import create_plan, intake_agent, is_supported_experiment, validate
 from .approval import sha256_file, write_approval
 from .experiment_report import render_experiment_report
 from .experiment_tracking import load_tracking, publish_campaign, publish_run
-from . import generic_campaign
+from . import generic_campaign, ssh_campaign
 from .measurement_draft import draft_measurement
 from .planning import draft_design, read_request
 from .plugins import available_problems
@@ -223,6 +223,13 @@ def _campaign_command(args: argparse.Namespace) -> int:
         raise ValueError("Campaign schema 1 is historical. Migrate to generic schema 2 before approval or execution.")
     charter = service.load_charter(charter_path, project_root)
     _check_project_plugin(project_root, charter["experiment_id"])
+    profile = getattr(args, "ssh_profile", None)
+    target = ssh_campaign.read_target(profile) if profile is not None else None
+    remote = charter.get("execution") is not None
+    if target is not None and not remote:
+        raise ValueError("A local charter does not accept an SSH profile.")
+    if remote and target is None and args.campaign_command in {"approve", "run"}:
+        raise ValueError("Supply the approved worker profile with --ssh-profile.")
     if args.campaign_command == "report":
         path = render_experiment_report(charter_path, project_root)
         if path is None:
@@ -235,20 +242,28 @@ def _campaign_command(args: argparse.Namespace) -> int:
         if tracking is None:
             raise ValueError("GitHub publication requires [experiment_tracking] in research-factory.toml.")
     if args.campaign_command == "validate":
-        print(json.dumps({"valid": True, "charter_id": charter["charter_id"],
-                          "sha256": sha256_file(charter_path), "budget": charter["budget"]}, indent=2))
+        digest = sha256_file(charter_path)
+        result = {"valid": True, "charter_id": charter["charter_id"], "sha256": digest, "budget": charter["budget"]}
+        if target:
+            result.update({"remote_target": target, "approval_phrase": service.approval_phrase(
+                charter, digest, target, service._fingerprints(project_root, charter),
+            )})
+        print(json.dumps(result, indent=2))
         return 0
     if args.campaign_command == "approve":
         if tracking:
             print(f"Approved runs may publish experiment summaries to {tracking.repository}.")
-        print(f"Charter approval saved: {service.approve_charter(charter_path, project_root)}")
+        print(f"Charter approval saved: {service.approve_charter(charter_path, project_root, remote_target=target)}")
         return 0
     if args.campaign_command == "status":
         print(json.dumps(service.campaign_status(charter_path, project_root), indent=2))
         return 0
     if args.campaign_command == "run":
+        if remote and args.max_steps is not None:
+            raise ValueError("An SSH campaign runs its approved budget as one job. Omit --max-steps.")
         try:
-            status = service.run_campaign(charter_path, project_root, args.max_steps)
+            status = (ssh_campaign.run(charter_path, project_root, target) if remote
+                      else service.run_campaign(charter_path, project_root, 1 if args.max_steps is None else args.max_steps))
         except Exception:
             if tracking:
                 _publish_after_run(lambda: publish_campaign(charter_path, project_root, tracking))
@@ -432,9 +447,11 @@ def build_parser() -> argparse.ArgumentParser:
         subcommand = campaign_commands.add_parser(command)
         subcommand.add_argument("--charter", type=Path, required=True, help="Versioned charter JSON in the problem repo.")
         subcommand.add_argument("--project-dir", type=Path, help="Research project root; defaults to charter's Git repo.")
+        if command in {"validate", "approve", "run"}:
+            subcommand.add_argument("--ssh-profile", type=Path, help="SSH and Slurm worker profile for a remote charter.")
         if command == "run":
-            subcommand.add_argument("--max-steps", type=int, default=1,
-                                    help="Maximum new runs to execute in this invocation (default: 1).")
+            subcommand.add_argument("--max-steps", type=int,
+                                    help="Maximum new runs for a local charter (default: 1).")
         if command == "stop":
             subcommand.add_argument("--reason", required=True,
                                     help="Researcher reason for permanently stopping this charter.")

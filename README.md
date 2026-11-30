@@ -55,11 +55,10 @@ the charter bounds the whole campaign. P0 and P1 have separate draft generic
 charters in their own repositories. They have not been approved or run.
 
 The decision policy can be seeded random search, Gaussian process expected
-improvement, or Codex using a structured decision response. The problem's
-only executable integration is the measurement script. This lets a project
-define a simulator or local scientific computation without adding a plugin
-class or changing the factory loop. The [charter guide](docs/campaign_charters.md)
-explains the policy options and evidence records.
+improvement, or Codex using a structured decision response. A project's
+measurement script defines how to evaluate each point. The
+[charter guide](docs/campaign_charters.md) explains the policy options
+and evidence records.
 
 Use `campaign propose` to ask the versioned results analyst and next experiment
 proposer to recommend a scientific comparison. It saves the evidence,
@@ -76,6 +75,7 @@ its own experiment in the shared UI at `http://127.0.0.1:5002`.
 
 The older `plan`, `approve`, `run`, and `plugins` commands are retained for
 historical exact-plan experiments. New problems should use schema 2 campaigns.
-SSH execution is a future adapter.
+The [SSH campaign guide](docs/ssh-campaigns.md) explains how to run an approved
+numerical campaign on a Slurm worker and import its evidence for local analysis.
 
 See the [architecture](docs/architecture.md) and [overview](docs/agentic-research-factory-overview.md).
