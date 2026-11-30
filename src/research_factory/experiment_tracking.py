@@ -225,19 +225,25 @@ def publish_campaign(path: Path, root: Path, config: ExperimentTracking, *, hist
         link_config = _link_config(root, config, uri)
         client = _client(root, uri)
         objective = charter["goal"]["objective"]
+        unit = "Replay block" if charter.get("measurement_unit") == "replay_block" else "Measurement"
+        if unit == "Replay block":
+            count_line = (f"- Completed {status['completed_steps']}/{charter['budget']['max_new_measurements']} "
+                          "replay blocks using archived observations. New acquisitions: 0.\n\n")
+        else:
+            count_line = (f"- Completed {status['completed_steps']} new measurements; "
+                          f"{status['total_measurements']}/{charter['budget']['max_total_measurements']} total including initial points.\n\n")
         body = (f"Campaign `{charter['charter_id']}` for `{charter['experiment_id']}`.\n\n"
                 f"- Status `{status['status']}`\n"
                 f"- Policy `{charter['policy']['type']}`\n"
                 f"- Best observed `{objective['name']}` ({objective['direction']}): {status['best_objective']}\n"
-                f"- Completed {status['completed_steps']} new measurements; "
-                f"{status['total_measurements']}/{charter['budget']['max_total_measurements']} total including initial points.\n\n")
+                f"{count_line}")
         links = []
         experiment = ""
         for event in completed[-100:]:
             experiment, link = _run_link(client, link_config, event["mlflow_run_id"],
                                          {"charter_id": charter["charter_id"], "charter_sha256": charter_digest,
                                           "result_sha256": event["result_sha256"]})
-            links.append(f"- Measurement {event['step']}: {link}")
+            links.append(f"- {unit} {event['step']}: {link}")
         body += f"[MLflow experiment]({experiment})\n\n" + "\n".join(links) + "\n"
         if len(completed) > len(links):
             body += "\nEarlier measurements are available from the MLflow experiment link.\n"

@@ -144,6 +144,10 @@ def load_charter(path: Path, project_root: Path) -> dict[str, Any]:
             raise ValueError("A fixed schedule must supply one input set per new measurement.")
         for scheduled in schedule:
             _check_inputs(scheduled, charter)
+    if "measurement_unit" in charter and (
+        charter["measurement_unit"] != "replay_block" or policy["type"] != "fixed_schedule" or initial is not None
+    ):
+        raise ValueError("Replay blocks require a fixed schedule and no initial observations in the ledger.")
     if execution and policy["type"] == "codex_exec":
         raise ValueError("SSH workers use a numerical policy. Model roles run on the coordinating machine.")
     if "gp_length_scale" in policy and (

@@ -73,3 +73,10 @@ The compute node needs no route to it.
 
 After import, use the usual local `campaign propose --charter ...` workflow
 to analyze the evidence and review a follow-up.
+
+A retrospective fixed-schedule charter can set
+`"measurement_unit": "replay_block"` and leave `initial_dataset` null.
+Each scheduled input then represents one audit block. The campaign report
+and GitHub issue count the blocks and state that the replay uses zero new
+acquisitions. Pin the archived input under `measurement.source_files` and
+have the measurement command validate its provenance before scoring.

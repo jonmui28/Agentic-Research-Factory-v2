@@ -79,6 +79,11 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
 
     notes = _notes(root, state)
     objective = charter["goal"]["objective"]
+    replay = charter.get("measurement_unit") == "replay_block"
+    budget_text = (f"- Budget **{charter['budget']['max_new_measurements']}** archived-history replay blocks "
+                   "with **0** new acquisitions" if replay else
+                   f"- Budget **{charter['budget']['max_total_measurements']}** total and"
+                   f" **{charter['budget']['max_new_measurements']}** new measurements")
     lines = [
         f"# Experiment `{charter['charter_id']}`", "",
         f"- Problem `{charter['experiment_id']}`",
@@ -93,8 +98,7 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
         "", "## Experiment design", "",
         f"- Objective `{objective['direction']}` the observed `{objective['name']}`",
         f"- Policy `{charter['policy']['type']}` with seed `{charter['policy']['seed']}`",
-        f"- Budget **{charter['budget']['max_total_measurements']}** total and"
-        f" **{charter['budget']['max_new_measurements']}** new measurements",
+        budget_text,
         "- Observations " + ", ".join(f"`{name}`" for name in charter["observations"]),
     ])
     for name, bounds in charter["inputs"].items():
@@ -104,8 +108,9 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
     _append_note(lines, "Protocol", notes.get("protocol", ""))
     lines.extend([
         "", "## Results", "",
-        f"- **{status['total_measurements']}** observations available,"
-        f" including **{status['completed_steps']}** completed new measurements",
+        (f"- **{status['completed_steps']}** completed replay blocks using **0** new acquisitions" if replay else
+         f"- **{status['total_measurements']}** observations available,"
+         f" including **{status['completed_steps']}** completed new measurements"),
     ])
     if rows:
         def value(indexed):
@@ -114,14 +119,16 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
         choose = max if objective["direction"] == "maximize" else min
         index, best = choose(enumerate(rows, 1), key=value)
         inputs = ", ".join(f"`{name}={number}`" for name, number in best["inputs"].items())
+        unit = "replay block" if replay else "measurement"
         lines.append(f"- Best observed `{objective['name']}` **{value((index, best)):.17g}**"
-                     f" at measurement {index} with {inputs}")
+                     f" at {unit} {index} with {inputs}")
     if completed:
         event = completed[-1]
         run_id = event["mlflow_run_id"]
         if uri := event.get("mlflow_tracking_uri"):
             run = get_run(recorded_client(root, uri), run_id)
-            lines.append(f"- [Latest MLflow measurement]({uri}/#/experiments/{run.info.experiment_id}/runs/{run_id})")
+            link_label = "Latest MLflow replay block" if replay else "Latest MLflow measurement"
+            lines.append(f"- [{link_label}]({uri}/#/experiments/{run.info.experiment_id}/runs/{run_id})")
         else:
             lines.append(f"- Latest MLflow run ID `{run_id}` in the project tracking store")
     if (receipt := state / "github-experiment.json").is_file():
