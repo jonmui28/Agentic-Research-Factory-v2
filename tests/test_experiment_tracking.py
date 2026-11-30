@@ -10,10 +10,52 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from research_factory.cli import _publish_after_run, build_parser
-from research_factory.experiment_tracking import ExperimentTracking, _publish, _verify_repository, publish_run
+from research_factory.experiment_tracking import ExperimentTracking, _publish, _verify_repository, load_tracking, publish_run
 
 
 class ExperimentTrackingTests(unittest.TestCase):
+    def test_init_problem_provisions_github_unless_local_only(self):
+        variants = [([], "public"), (["--visibility", "private"], "private"), (["--local-only"], None)]
+        for flags, visibility in variants:
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / "P42"
+                args = build_parser().parse_args(["init-problem", "P42", "--parent-dir", temp, *flags])
+                with patch("research_factory.cli.authenticated_owner", return_value="owner") as owner, patch(
+                    "research_factory.scaffold._setup_command"
+                ) as git, patch("research_factory.scaffold.push_new_repository", return_value="https://github.com/owner/P42") as push:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(args.handler(args), 0)
+                self.assertTrue((root / ".git").exists())
+                charter = json.loads((root / "campaigns/charter.json").read_text(encoding="utf-8"))
+                if visibility is None:
+                    owner.assert_not_called()
+                    push.assert_not_called()
+                    self.assertIsNone(load_tracking(root))
+                    self.assertFalse(charter["authority"]["github_writes"])
+                else:
+                    owner.assert_called_once()
+                    self.assertEqual(load_tracking(root), ExperimentTracking("owner/P42", "http://127.0.0.1:5002"))
+                    self.assertTrue(charter["authority"]["github_writes"])
+                    self.assertEqual([call.args[1][1] for call in git.call_args_list], ["add", "commit"])
+                    push.assert_called_once_with(root.resolve(), "owner/P42", visibility)
+
+    def test_nested_problem_publishes_using_sidecar_and_enclosing_origin(self):
+        with tempfile.TemporaryDirectory() as temp:
+            parent = Path(temp)
+            root = parent / "benchmarks" / "variant"
+            root.mkdir(parents=True)
+            project = '[project]\nexperiment_id = "p4"\n'
+            (root / "research-factory.toml").write_text(project, encoding="utf-8")
+            (root / "experiment-tracking.toml").write_text(
+                '[experiment_tracking]\nrepository = "owner/problem"\nmlflow_url = "http://127.0.0.1:5002"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(load_tracking(root), ExperimentTracking("owner/problem", "http://127.0.0.1:5002"))
+            self.assertEqual((root / "research-factory.toml").read_text(encoding="utf-8"), project)
+            with patch("research_factory.experiment_tracking._command",
+                       side_effect=[str(parent), "https://github.com/owner/problem.git"]):
+                _verify_repository(root, "owner/problem")
+
     def test_publish_creates_labeled_issue_and_retries_update_same_issue(self):
         config = ExperimentTracking("owner/problem", "http://127.0.0.1:5001")
         endpoint = "repos/owner/problem"

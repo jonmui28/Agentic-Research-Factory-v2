@@ -18,6 +18,7 @@ from typing import Any
 
 from . import __version__
 from .approval import sha256_file
+from .github import publication_sidecar
 from . import tracking
 
 
@@ -135,8 +136,14 @@ def load_charter(path: Path, project_root: Path) -> dict[str, Any]:
         if len(rows) > total - new:
             raise ValueError("Initial dataset leaves less room than the authorized new measurement budget.")
     policy = charter.get("policy", {})
-    if policy.get("type") not in {"random_search", "gp_expected_improvement", "codex_exec"}:
+    if policy.get("type") not in {"random_search", "gp_expected_improvement", "codex_exec", "fixed_schedule"}:
         raise ValueError("Unsupported generic decision policy.")
+    if policy["type"] == "fixed_schedule":
+        schedule = policy.get("schedule")
+        if not isinstance(schedule, list) or len(schedule) != new:
+            raise ValueError("A fixed schedule must supply one input set per new measurement.")
+        for scheduled in schedule:
+            _check_inputs(scheduled, charter)
     if execution and policy["type"] == "codex_exec":
         raise ValueError("SSH workers use a numerical policy. Model roles run on the coordinating machine.")
     if "gp_length_scale" in policy and (
@@ -185,10 +192,13 @@ def _state(root: Path, charter: dict[str, Any]) -> Path:
 
 def _fingerprints(root: Path, charter: dict[str, Any]) -> dict[str, str]:
     config = root / "research-factory.toml"
-    measurement = tomllib.loads(config.read_text(encoding="utf-8"))["measurement"]
+    project = tomllib.loads(config.read_text(encoding="utf-8"))
+    measurement = project["measurement"]
     result = {"config": sha256_file(config), "measurement": sha256_file(_inside(root, measurement["command"][1])),
               "framework_runner": sha256_file(Path(__file__)),
               "framework_tracking": sha256_file(Path(tracking.__file__))}
+    if charter["authority"]["github_writes"] and (sidecar := publication_sidecar(root, project)):
+        result["experiment_tracking"] = sha256_file(sidecar)
     for source in measurement.get("source_files", []):
         result[f"source:{source}"] = sha256_file(_inside(root, source))
     execution = charter.get("execution", {})
@@ -330,7 +340,10 @@ def _decision(charter: dict[str, Any], rows: list[dict[str, Any]], step: int, ro
     keys = list(charter["inputs"])
     rng = random.Random(policy["seed"] + step)
     bounds = charter["inputs"]
-    if policy["type"] == "codex_exec":
+    if policy["type"] == "fixed_schedule":
+        decision = {"action": "measure", "inputs": policy["schedule"][step - 1],
+                    "rationale": "Evaluate the next input set in the approved fixed schedule."}
+    elif policy["type"] == "codex_exec":
         schema = {"type": "object", "properties": {"action": {"type": "string", "enum": ["measure", "stop"]},
                   "inputs": {"type": "object", "properties": {k: {"type": "number"} for k in keys},
                              "required": keys, "additionalProperties": False},

@@ -12,6 +12,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from . import __version__
+from .github import _setup_command, push_new_repository
 
 
 TEMPLATE_FILES = {
@@ -124,3 +125,21 @@ def init_problem(
         }
         workspace_path.write_text(json.dumps(workspace, indent=2) + "\n", encoding="utf-8")
     return destination, workspace_path
+
+
+def publish_scaffold(root: Path, repository: str, visibility: str) -> str:
+    """Publish just the generated project template and enable experiment issues."""
+    config = root / "research-factory.toml"
+    with config.open("a", encoding="utf-8") as handle:
+        handle.write(f'\n[experiment_tracking]\nrepository = {json.dumps(repository)}\n'
+                     'mlflow_url = "http://127.0.0.1:5002"\n')
+    charter_path = root / "campaigns" / "charter.json"
+    charter = json.loads(charter_path.read_text(encoding="utf-8"))
+    charter["authority"]["github_writes"] = True
+    charter_path.write_text(json.dumps(charter, indent=2) + "\n", encoding="utf-8")
+    try:
+        _setup_command(root, ["git", "add", "--", *TEMPLATE_FILES.values()])
+        _setup_command(root, ["git", "commit", "-m", "Initialize research problem"])
+        return push_new_repository(root, repository, visibility)
+    except RuntimeError as error:
+        raise RuntimeError(f"Local problem is at {root}. GitHub setup for {repository} failed: {error}") from error

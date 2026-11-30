@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from . import generic_campaign as campaign
 from .approval import sha256_file
+from .github import github_cli, publication_sidecar
 from .tracking import get_run, project_tracking, recorded_client
 
 
@@ -31,6 +32,8 @@ class ExperimentTracking:
 def load_tracking(root: Path) -> ExperimentTracking | None:
     config = tomllib.loads((root / "research-factory.toml").read_text(encoding="utf-8"))
     section = config.get("experiment_tracking")
+    if sidecar := publication_sidecar(root, config):
+        section = tomllib.loads(sidecar.read_text(encoding="utf-8")).get("experiment_tracking")
     if section is None:
         return None
     if not isinstance(section, dict) or set(section) != {"repository", "mlflow_url"}:
@@ -62,8 +65,8 @@ def _command(root: Path, argv: list[str]) -> str:
 
 def _verify_repository(root: Path, target: str) -> None:
     git_root = _command(root, ["git", "rev-parse", "--show-toplevel"])
-    if Path(git_root).resolve() != root.resolve():
-        raise ValueError("Experiment publication requires the problem Git repository root.")
+    if not root.resolve().is_relative_to(Path(git_root).resolve()):
+        raise ValueError("Experiment publication requires a project inside the problem Git repository.")
     origin = _command(root, ["git", "remote", "get-url", "origin"])
     match = re.fullmatch(rf"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)({_REPOSITORY})/?", origin)
     if match is None or match[1].removesuffix(".git").lower() != target.lower():
@@ -71,7 +74,7 @@ def _verify_repository(root: Path, target: str) -> None:
 
 
 def _api(root: Path, endpoint: str, *, method: str = "GET", data: dict | None = None, paginate: bool = False):
-    argv = ["gh", "api", "--hostname", "github.com", endpoint, "--method", method]
+    argv = [github_cli(), "api", "--hostname", "github.com", endpoint, "--method", method]
     if paginate:
         argv.extend(["--paginate", "--slurp"])
     if data is None:

@@ -16,9 +16,14 @@ research-factory init-problem P3 `
   --experiment-id p3-experiment
 ```
 
-The command creates an independent local Git repository and, when
-`--factory-dir` is supplied, a multi-root workspace file beside it. It does
-not publish the repo, approve a charter, or run a measurement.
+The command creates an independent local Git repository, commits the
+template, and pushes it to a matching GitHub repository under the account
+signed in to `gh`. New repositories default to public. Use
+`--visibility private` for a private GitHub repository or `--local-only` for
+an independent local Git repository. GitHub provisioning configures
+experiment issue publication for the initial charter. Measurements still
+require charter approval. The optional `--factory-dir` creates a multi-root
+workspace beside the problem directory.
 
 ```text
 P3/

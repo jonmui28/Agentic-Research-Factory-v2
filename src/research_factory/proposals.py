@@ -14,7 +14,7 @@ from .approval import sha256_file
 from .model_roles import invoke_role, save_role_record
 from .planning import _validate_design, review_status
 from .proposal_report import render_proposal_report
-from .role_contracts import Evidence
+from .role_contracts import Analysis, Decision, Evidence
 
 
 def _snapshot(raw: object) -> Evidence:
@@ -112,8 +112,8 @@ def _check_decision(decision: dict, snapshot: Evidence, known_ids: set[str],
         if method is not None:
             if not open_proposals or candidate_id is not None:
                 raise ValueError("An open-ended method requires permission and a null candidate ID.")
-            if not method["description"].strip() or method["measurement_cost"] < 1:
-                raise ValueError("The proposed method needs a description and a positive measurement cost.")
+            if not method["description"].strip() or method["measurement_cost"] < 0:
+                raise ValueError("The proposed method needs a description and a nonnegative measurement cost.")
             cost = method["measurement_cost"]
         else:
             if candidate_id not in cost_by_id:
@@ -133,19 +133,34 @@ def _check_decision(decision: dict, snapshot: Evidence, known_ids: set[str],
 
 def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
             mode: Literal["campaign", "replay"] = "replay",
-            max_iterations: int | None = None, open_proposals: bool = False) -> tuple[Path, dict]:
+            max_iterations: int | None = None, open_proposals: bool = False,
+            resume_from: Path | None = None) -> tuple[Path, dict]:
     if max_iterations is not None and max_iterations < 1:
         raise ValueError("--max-iterations must be positive.")
     snapshot = read_snapshot()
     digest = _digest(snapshot)
     payload = snapshot.model_dump(mode="json")
+    previous = None
+    if resume_from is not None:
+        previous = json.loads(resume_from.read_text(encoding="utf-8"))
+        if (previous.get("status") != "rejected" or previous.get("iterations")
+                or previous.get("snapshot_sha256") != digest or previous.get("evidence_mode") != mode
+                or previous.get("open_proposals") != open_proposals or max_iterations is None):
+            raise ValueError("Resume requires a rejected early proposal and its original evidence and proposal mode.")
+        completed_roles = [(trace.get("role_id"), trace.get("status")) for trace in previous.get("invocations", [])]
+        if completed_roles != [("results_analyst", "valid"), ("next_step_proposer", "valid")]:
+            raise ValueError("Resume requires saved and validated analyst and proposer outputs.")
+        previous["analysis"] = Analysis.model_validate(previous.get("analysis")).model_dump(mode="json")
+        previous["decision"] = Decision.model_validate(previous.get("decision")).model_dump(mode="json")
     directory = output_root / uuid4().hex
     directory.mkdir(parents=True, exist_ok=False)
     path = directory / "proposal.json"
-    traces: list[dict] = []
+    traces: list[dict] = list(previous["invocations"]) if previous else []
     record = {"schema_version": 1, "evidence_mode": mode, "snapshot_sha256": digest, "created_at": campaign._now(),
               "status": "pending", "invocations": traces, "execution_authorized": False,
               "open_proposals": open_proposals}
+    if previous:
+        record["resumed_from"] = str(resume_from.resolve())
     iterations: list[dict] = []
     if max_iterations is not None:
         record.update(schema_version=2, iterations=iterations, max_iterations=max_iterations)
@@ -162,7 +177,7 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
 
     try:
         known_ids = {item.id for item in snapshot.evidence}
-        analysis = run_role("results_analyst", payload)
+        analysis = previous["analysis"] if previous else run_role("results_analyst", payload)
         record["analysis"] = analysis
         for finding in analysis["findings"]:
             _check_citations(finding["evidence_ids"], known_ids, required=True)
@@ -170,7 +185,7 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
         revision = None
         status = "ready_for_review"
         for number in range(1, (max_iterations or 1) + 1):
-            decision = run_role("next_step_proposer", {
+            decision = previous["decision"] if previous and number == 1 else run_role("next_step_proposer", {
                 "snapshot": payload, "analysis": analysis, "revision": revision, "open_proposals": open_proposals,
             }, number)
             record["decision"] = decision
@@ -197,6 +212,9 @@ def propose(read_snapshot: Callable[[], Evidence], output_root: Path, *,
                     f"Proposed method: {json.dumps(method, ensure_ascii=False)}",
                     f"Use at most {cost} new measurements. Separate approval is required.",
                     "The draft measurement_budget counts new calls only. Report any reused data separately.",
+                    *(["This is a retrospective analysis. Its measurement_budget must be zero. Treat simulator oracle "
+                       "lookups in the existing library as evaluation only and never as adaptive acquisitions."]
+                      if cost == 0 else []),
                     f"Proposer rationale: {decision['rationale']}",
                     f"Cited prior measurements and analysis: {evidence_context}",
                 ],

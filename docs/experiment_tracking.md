@@ -10,6 +10,12 @@ repository = "owner/problem-repo"
 mlflow_url = "http://127.0.0.1:5002"
 ```
 
+`init-problem` configures this destination for new GitHub repositories. For
+an existing approved campaign, put the same table in
+`experiment-tracking.toml` beside `research-factory.toml` so its approved
+config stays intact. A nested campaign can use its own settings file and
+publish to the enclosing problem repository's verified `origin`.
+
 For a schema 2 campaign, set `authority.github_writes` to `true` before
 approving the charter. It authorizes publication of a summary after the
 coordinator records completed measurements. Exact-plan runs use the project

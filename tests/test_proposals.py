@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from research_factory.cli import build_parser
 from research_factory.model_roles import load_role
-from research_factory.proposals import propose, read_replay
+from research_factory.proposals import _digest, propose, read_replay
 from research_factory.role_contracts import ROLE_CONTRACTS
 
 
@@ -171,3 +171,33 @@ class ProposalTests(unittest.TestCase):
                 else:
                     self.assertEqual(record["status"], "rejected")
                     self.assertEqual(invoke.call_count, 2)
+
+    def test_resume_reviews_saved_zero_acquisition_proposal(self):
+        snapshot = read_replay(FIXTURE).model_copy(update={"remaining_measurements": 0, "actions": []})
+        decision = {**DECISION, "candidate_id": None, "method_proposal": {
+            "description": "Replay the recorded observations.", "measurement_cost": 0,
+        }}
+        draft = {"methods": ["matched replay"], "controls": [], "primary_metric": "Ranking agreement",
+                 "measurement_budget": 0, "stopping_rule": "Review the existing observations once."}
+        review = {"verdict": "ready", "findings": [], "requested_changes": [], "unresolved_questions": []}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            prior = root / "rejected.json"
+            prior.write_text(json.dumps({
+                "status": "rejected", "evidence_mode": "replay", "open_proposals": True,
+                "snapshot_sha256": _digest(snapshot), "analysis": ANALYSIS, "decision": decision,
+                "invocations": [{"role_id": role, "status": "valid"}
+                                for role in ("results_analyst", "next_step_proposer")],
+            }), encoding="utf-8")
+            with patch("research_factory.proposals.invoke_role", side_effect=[draft, review]) as invoke:
+                _, record = propose(lambda: snapshot, root, open_proposals=True, max_iterations=3,
+                                    resume_from=prior)
+            self.assertEqual([call.args[0] for call in invoke.call_args_list],
+                             ["experimental_designer", "plan_reviewer"])
+            self.assertEqual(record["status"], "ready_for_review")
+            self.assertFalse(record["execution_authorized"])
+            self.assertEqual(record["decision"], decision)
+            self.assertEqual(record["resumed_from"], str(prior.resolve()))
+            with self.assertRaisesRegex(ValueError, "original evidence"):
+                changed = snapshot.model_copy(update={"remaining_measurements": 1})
+                propose(lambda: changed, root, open_proposals=True, max_iterations=3, resume_from=prior)

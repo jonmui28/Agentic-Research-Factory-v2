@@ -98,7 +98,11 @@ The new measurement budget describes a proposal for researcher approval.
 
 Use `--open-proposals` to request a method beyond the candidate list. Such
 a proposal must cite evidence and state a concrete method and measurement
-cost. It goes through the same planning and review flow. GP campaign
+cost. Use zero new measurements for retrospective work on recorded evidence.
+It goes through the same planning and review flow. If a proposal was rejected
+after its analyst and proposer responses were saved, pass
+`--resume-from <proposal.json>` with the original evidence and proposal mode
+to reuse those responses and continue into design and review. GP campaign
 evidence includes the initial policy and the predictions and observed errors
 recorded at each GP step.
 

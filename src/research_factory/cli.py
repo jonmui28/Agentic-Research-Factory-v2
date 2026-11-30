@@ -16,6 +16,7 @@ from .agents import create_plan, intake_agent, is_supported_experiment, validate
 from .approval import sha256_file, write_approval
 from .experiment_report import render_experiment_report
 from .experiment_tracking import load_tracking, publish_campaign, publish_run
+from .github import authenticated_owner
 from . import generic_campaign, ssh_campaign
 from .measurement_draft import draft_measurement
 from .planning import draft_design, read_request
@@ -23,7 +24,7 @@ from .plugins import available_problems
 from .proposals import campaign_evidence, propose, read_replay
 from .role_contracts import ResearchRequest
 from .runner import run_approved_plan
-from .scaffold import init_problem
+from .scaffold import init_problem, publish_scaffold
 from .tracking import DEFAULT_PORT, DEFAULT_STORE, project_tracking, serve_tracking
 
 
@@ -193,10 +194,17 @@ def _plugins_command(args: argparse.Namespace) -> int:
 
 
 def _init_problem_command(args: argparse.Namespace) -> int:
+    parent = args.parent_dir.expanduser().resolve()
+    if not parent.is_dir():
+        raise ValueError(f"Parent directory does not exist: {parent}")
+    owner = None if args.local_only else authenticated_owner(parent)
     destination, workspace = init_problem(
-        args.name, args.parent_dir, args.experiment_id, args.factory_dir
+        args.name, parent, args.experiment_id, args.factory_dir
     )
     print(f"Created local Git repository: {destination}")
+    if owner:
+        url = publish_scaffold(destination, f"{owner}/{args.name}", args.visibility)
+        print(f"Created and pushed GitHub repository: {url}")
     print(f"Pinned framework version: {__version__}")
     if workspace:
         print(f"Multi-root workspace: {workspace}")
@@ -332,7 +340,8 @@ def _proposal_command(args: argparse.Namespace) -> int:
         output_root = generic_campaign._state(root, charter) / "proposals"
     path, record = propose(read_snapshot, output_root.expanduser().resolve(),
                            mode="replay" if args.evidence is not None else "campaign",
-                           max_iterations=args.max_iterations, open_proposals=args.open_proposals)
+                           max_iterations=args.max_iterations, open_proposals=args.open_proposals,
+                           resume_from=args.resume_from.expanduser() if args.resume_from else None)
     result = {"record": str(path), "report": str(path.with_suffix(".md")), "status": record["status"]}
     if args.charter is not None:
         if experiment_report := _refresh_experiment_report(charter_path, root):
@@ -416,11 +425,15 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Local port (default: {DEFAULT_PORT}).")
     serve.set_defaults(handler=lambda args: serve_tracking(args.store_dir, args.port))
 
-    init = commands.add_parser("init-problem", help="Create a version-pinned problem Git repository from the bundled template.")
+    init = commands.add_parser("init-problem", help="Create a version-pinned local and GitHub problem repository.")
     init.add_argument("name", help="Project folder name, for example P3.")
     init.add_argument("--parent-dir", type=Path, default=Path.cwd(), help="Existing parent directory; defaults to the current directory.")
     init.add_argument("--experiment-id", help="Unique experiment ID; defaults to <name>-experiment.")
     init.add_argument("--factory-dir", type=Path, help="Factory checkout to include in a multi-root .code-workspace file.")
+    repository = init.add_mutually_exclusive_group()
+    repository.add_argument("--local-only", action="store_true", help="Skip GitHub repository creation.")
+    repository.add_argument("--visibility", choices=("public", "private"), default="public",
+                            help="Visibility of the new GitHub repository (default: public).")
     init.set_defaults(handler=_init_problem_command)
 
     measurement = commands.add_parser("measurement", help="Draft a measurement adapter from project directions.")
@@ -469,6 +482,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Enable proposer, designer, and reviewer collaboration with this pass limit.")
     proposal.add_argument("--open-proposals", action="store_true",
                           help="Allow advisory recommendations outside the candidate list.")
+    proposal.add_argument("--resume-from", type=Path,
+                          help="Reuse saved analyst and proposer outputs from a rejected early proposal on the same evidence.")
     proposal.set_defaults(handler=_proposal_command)
     return parser
 

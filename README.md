@@ -22,6 +22,10 @@ The new repository contains a version pinned `research-factory.toml`, a
 `measurement.py` stub, and a generic schema 2 draft charter. Implement and
 check the measurement operation before approval. See [creating a problem](docs/creating_problem.md).
 
+`init-problem` also creates and pushes a matching public repository on
+GitHub and configures experiment issues. Use `--visibility private` for a
+private repository or `--local-only` to skip GitHub setup.
+
 Ask the intake, designer, and reviewer roles to draft the scientific design
 from a research request. Use the resulting design to prepare the charter.
 

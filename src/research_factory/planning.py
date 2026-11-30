@@ -31,7 +31,8 @@ def _validate_design(design: dict, methods: list[str], max_measurements: int | N
     if not design["primary_metric"].strip() or not design["stopping_rule"].strip():
         raise ValueError("Draft design needs a primary metric and stopping rule.")
     budget = design["measurement_budget"]
-    if budget < 1 or (max_measurements is not None and budget > max_measurements):
+    minimum = 0 if max_measurements == 0 else 1
+    if budget < minimum or (max_measurements is not None and budget > max_measurements):
         raise ValueError("Draft design measurement budget is outside the requested limits.")
 
 

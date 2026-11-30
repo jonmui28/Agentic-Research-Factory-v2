@@ -21,6 +21,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import generic_campaign as campaign, tracking
 from .approval import sha256_file
+from .github import publication_sidecar
 
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _RESULT = "result.zip"
@@ -59,8 +60,11 @@ def _ssh(target: dict, command: str, payload: bytes | None = None) -> bytes:
 
 def _archive(path: Path, root: Path, charter: dict, approval: Path) -> bytes:
     config = root / "research-factory.toml"
-    measurement = tomllib.loads(config.read_text(encoding="utf-8"))["measurement"]
+    project = tomllib.loads(config.read_text(encoding="utf-8"))
+    measurement = project["measurement"]
     files = {path, config, approval, campaign._inside(root, measurement["command"][1])}
+    if charter["authority"]["github_writes"] and (sidecar := publication_sidecar(root, project)):
+        files.add(sidecar)
     files.update(campaign._inside(root, p) for p in measurement.get("source_files", []))
     execution = charter["execution"]
     files.update(campaign._inside(root, execution[key]) for key in ("initialize", "score") if key in execution)
