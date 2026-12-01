@@ -5,12 +5,17 @@ import io
 import json
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from research_factory.cli import _publish_after_run, build_parser
-from research_factory.experiment_tracking import ExperimentTracking, _publish, _verify_repository, load_tracking, publish_run
+from research_factory.experiment_source import exact_plan_sources
+from research_factory.experiment_tracking import (
+    ExperimentTracking, _publish, _verify_repository, load_tracking, publish_campaign, publish_run,
+)
 
 
 class ExperimentTrackingTests(unittest.TestCase):
@@ -124,7 +129,8 @@ class ExperimentTrackingTests(unittest.TestCase):
             state = root / "runs" / run_id
             state.mkdir(parents=True)
             manifest = {"run_id": run_id, "status": "FINISHED", "plan_id": "plan-123",
-                        "experiment_id": "toy", "parameters": {"trials": 10}, "metrics": {"best": 2.0}}
+                        "experiment_id": "toy", "parameters": {"trials": 10}, "metrics": {"best": 2.0},
+                        "started_at": "2026-11-30T16:50:23-05:00", "completed_at": "2026-11-30T16:51:06-05:00"}
             (state / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             tracked = SimpleNamespace(info=SimpleNamespace(status="FINISHED", experiment_id="7"),
                                       data=SimpleNamespace(tags={"plan_id": "plan-123"}))
@@ -137,6 +143,103 @@ class ExperimentTrackingTests(unittest.TestCase):
                 self.assertEqual((key, title), (f"run:{run_id}", "[Experiment] plan-123"))
                 self.assertIn(f"http://127.0.0.1:5001/#/experiments/7/runs/{run_id}", body)
                 self.assertIn('"best": 2.0', body)
+                self.assertIn("Started `2026-11-30T21:50:23Z`", body)
+                self.assertIn("Completed `2026-11-30T21:51:06Z`", body)
+
+    def test_campaign_archive_uses_issue_number_and_first_start_on_retry_and_excludes_data(self):
+        config = ExperimentTracking("owner/problem", "http://127.0.0.1:5001")
+        first_id, second_id = "a" * 32, "b" * 32
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            root = repo / "benchmarks" / "variant"
+            state = root / "runs" / "_campaigns" / "demo"
+            state.mkdir(parents=True)
+            charter_path = root / "charter.json"
+            charter_path.write_text("{}", encoding="utf-8")
+            charter_sha = sha256(charter_path.read_bytes()).hexdigest()
+            (root / "research-factory.toml").write_text(
+                '[measurement]\ncommand=["{python}", "measurement.py", "{request}", "{response}"]\n',
+                encoding="utf-8")
+            worker, score, helper = b"pass\r\n", b"# scorer\n", b"# helper\n"
+            (root / "measurement.py").write_bytes(worker)
+            (root / "score.py").write_bytes(score)
+            (root / "runs" / "helper.py").write_bytes(helper)
+            (root / "data.json").write_text('[42]', encoding="utf-8")
+            files = {"config": (root / "research-factory.toml").read_bytes(),
+                     "measurement": worker, "execution:score": score, "source:runs/helper.py": helper,
+                     "source:data.json": b"[42]"}
+            (state / "charter.approval.json").write_text(json.dumps({
+                "charter_sha256": charter_sha,
+                "fingerprints": {key: sha256(data).hexdigest() for key, data in files.items()},
+            }), encoding="utf-8")
+            charter = {"charter_id": "demo", "experiment_id": "test-problem", "execution": {"score": "score.py"},
+                       "goal": {"objective": {"name": "y", "direction": "maximize"}},
+                       "policy": {"type": "fixed_schedule"}, "budget": {"max_total_measurements": 2}}
+            events = [
+                {"type": "started", "at": "2026-11-30T16:50:23.125-05:00"},
+                {"type": "completed", "at": "2026-11-30T21:51:06Z", "step": 1,
+                 "mlflow_run_id": first_id, "result_sha256": "first"},
+            ]
+            status = {"status": "ready_for_execution", "completed_steps": 1, "total_measurements": 1,
+                      "best_objective": 1}
+            issue = {"number": 14, "html_url": "https://github.com/owner/problem/issues/14",
+                     "labels": [{"name": "experiment"}]}
+            uploads = []
+
+            def api(root, path, *, method="GET", data=None, paginate=False):
+                if path.startswith("repos/owner/problem/issues?"):
+                    return [[]]
+                if path.startswith("repos/owner/problem/labels?"):
+                    return [[{"name": "experiment"}]]
+                if (method, path) == ("POST", "repos/owner/problem/issues"):
+                    issue.update(data, labels=[{"name": "experiment"}])
+                elif (method, path) == ("PATCH", "repos/owner/problem/issues/14"):
+                    issue.update(data)
+                else:
+                    self.assertEqual(path, "repos/owner/problem/issues/14")
+                return issue
+
+            def get_run(run_id):
+                return SimpleNamespace(info=SimpleNamespace(status="FINISHED", experiment_id="5"),
+                                       data=SimpleNamespace(tags={"charter_id": "demo", "charter_sha256": charter_sha,
+                                                                  "result_sha256": "first" if run_id == first_id else "second"}))
+
+            client = SimpleNamespace(
+                get_run=get_run,
+                log_artifact=lambda run_id, path, artifact_path: uploads.append((run_id, Path(path), artifact_path)),
+                list_artifacts=lambda run_id, path: [
+                    SimpleNamespace(path=f"{folder}/{file.name}") for rid, file, folder in uploads if rid == run_id
+                ],
+            )
+            module = "research_factory.experiment_tracking"
+            with patch(f"{module}.campaign.load_charter", return_value=charter), patch(
+                f"{module}.campaign._events", side_effect=lambda *_: events.copy()
+            ), patch(f"{module}.campaign.campaign_status", return_value=status), patch(
+                f"{module}._verify_repository", return_value=repo
+            ), patch(f"{module}._client", return_value=client), patch(f"{module}._api", side_effect=api):
+                self.assertEqual(publish_campaign(charter_path, root, config), issue["html_url"])
+                issue["body"] += "\nResearcher's note"
+                self.assertIn("Latest completed step `2026-11-30T21:51:06Z`", issue["body"])
+                events.extend([{"type": "started", "at": "2026-12-01T17:00:00Z"},
+                               {"type": "completed", "at": "2026-12-01T17:00:21Z", "step": 2,
+                                "mlflow_run_id": second_id, "result_sha256": "second"}])
+                status.update(status="complete", completed_steps=2, total_measurements=2)
+                (root / "measurement.py").write_bytes(b"# edited after the experiment\n")
+                publish_campaign(charter_path, root, config, historical=True)
+            archive = repo / "experiments" / "0014-20261130T215023Z-demo-code.zip"
+            self.assertEqual(uploads, [(first_id, archive, "experiment_source")])
+            self.assertEqual(list((repo / "experiments").glob("*.zip")), [archive])
+            with ZipFile(archive) as saved:
+                metadata = json.loads(saved.read("source-manifest.json"))
+                self.assertEqual(metadata["issue_number"], 14)
+                self.assertEqual(set(metadata["files"]), {"measurement.py", "score.py", "runs/helper.py"})
+                self.assertEqual(saved.read("source/measurement.py"), worker)
+            self.assertEqual(issue["title"], "#14 [Experiment] demo")
+            self.assertTrue(issue["body"].endswith("Researcher's note"))
+            self.assertIn("Started `2026-11-30T21:50:23Z`", issue["body"])
+            self.assertIn("Completed `2026-12-01T17:00:21Z`", issue["body"])
+            self.assertIn(archive.name, issue["body"])
+            self.assertIn(f"/runs/{first_id}) under `experiment_source/`", issue["body"])
 
     def test_publication_failure_preserves_result_and_has_manual_retry(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -161,3 +264,24 @@ class ExperimentTrackingTests(unittest.TestCase):
                 publish.assert_called_once_with(root.resolve(), ExperimentTracking(
                     "owner/problem", "https://tracking.example.com"), "a" * 32)
                 run.assert_not_called()
+
+    def test_exact_plan_archives_only_matching_plugin_code_inside_problem(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            plugin_dir = root / "src" / "problem"
+            plugin_dir.mkdir(parents=True)
+            worker = plugin_dir / "worker.py"
+            source = b"print('approved code')\n"
+            worker.write_bytes(source)
+            recorded = json.dumps({"code_fingerprints": {
+                "project": sha256(b"worker.py\0" + source + b"\0").hexdigest(),
+            }}).encode()
+            (root / "plan.json").write_bytes(recorded)
+            manifest = {"experiment_id": "toy", "plan_sha256": sha256(recorded).hexdigest()}
+            module = "research_factory.experiment_source"
+            with patch(f"{module}.get_problem", return_value=object()), patch(
+                f"{module}.getfile", return_value=str(worker)
+            ):
+                self.assertEqual(exact_plan_sources(root, root, manifest), {"src/problem/worker.py": source})
+                worker.write_bytes(b"print('different code')\n")
+                self.assertIsNone(exact_plan_sources(root, root, manifest))

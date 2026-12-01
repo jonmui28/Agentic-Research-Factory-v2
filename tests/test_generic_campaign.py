@@ -108,10 +108,12 @@ path = Path(sys.argv[1])
 args = build_parser().parse_args(["campaign", "run", "--charter", str(path),
                                   "--project-dir", str(path.parents[1]), "--max-steps", "2"])
 
-def fake_issue(root, config, state, key, title, summary):
+def fake_issue(root, config, state, key, title, summary, *, source):
     (state / "published-summary.md").write_text(summary, encoding="utf-8")
     assert config.repository == "test-owner/test-problem"
     assert key == "campaign:test-campaign"
+    assert source.started is not None
+    assert source.files["measurement.py"] == (root / "measurement.py").read_bytes()
     return "https://github.com/test-owner/test-problem/issues/1"
 
 with patch("research_factory.experiment_tracking._publish", side_effect=fake_issue) as publisher:

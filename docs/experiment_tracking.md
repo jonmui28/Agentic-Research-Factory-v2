@@ -21,14 +21,33 @@ approving the charter. It authorizes publication of a summary after the
 coordinator records completed measurements. Exact-plan runs use the project
 configuration to opt in.
 
-A campaign has one issue labeled `experiment`. After each campaign invocation
-that has completed results, the factory updates that issue with the campaign
-state, policy, best value, measurement counts, and MLflow run links. Long
-campaigns show the most recent 100 run links and an experiment link that
-covers the full history. Each standalone exact-plan run gets its own issue.
-Add manual notes as issue comments or outside the managed section of the
-issue body. Only run summaries and links go to GitHub. Source code, raw data,
-and artifacts stay in the problem's local records and MLflow.
+A campaign has one numbered issue labeled `experiment`. Each standalone
+exact-plan run gets its own issue. The issue body shows the recorded start and
+completion times in UTC. An in-progress campaign shows the most recent
+completed step time. Campaign step links also include their completion times.
+Long campaigns show the most recent 100 step links and an MLflow experiment
+link that covers the full history. Add manual notes as issue comments or
+outside the managed section of the issue body.
+
+The factory saves the verified problem code in a ZIP under the problem Git
+root, using the actual issue number and the recorded UTC start time.
+
+```text
+experiments/0014-20261130T215023Z-geometry-replay-code.zip
+```
+
+The ZIP preserves each source path and includes a SHA-256 manifest. Campaigns
+package the approved measurement script, initialization and scoring scripts,
+and code files declared in `measurement.source_files`. Exact-plan runs package
+the fingerprinted project plugin code. Raw datasets and experiment results
+remain in their existing local and MLflow records.
+
+The issue shows the local repository path and the ZIP checksum and links to
+the MLflow run, where the same ZIP is available in `experiment_source/`. The
+ZIP is ready to commit alongside the experiment Markdown in the problem
+repository. Publication retries reuse the same issue and archive name. If
+historical source bytes can no longer be verified, the issue still records the
+execution times and explains that the source archive is unavailable.
 
 ## Start the shared MLflow server
 
