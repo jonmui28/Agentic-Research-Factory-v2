@@ -69,6 +69,11 @@ proposer to recommend a scientific comparison. It saves the evidence,
 rationale, and role settings for review. See [research agent roles](docs/research_roles.md)
 for the commands and a synthetic P1 example.
 
+To summarize a problem's experiment history and generate figures from its
+recorded results, run `research-factory project summarize` in the problem
+repository. The command saves an evidence-linked Markdown report and figures
+alongside the local run records. See [the project summarizer guide](docs/research_roles.md#summarize-a-project-and-generate-figures).
+
 Each problem can publish an issue labeled `experiment` in its own GitHub
 repository, with links to the recorded MLflow results. See the
 [experiment tracking guide](docs/experiment_tracking.md) for setup and retries.

@@ -21,6 +21,7 @@ from . import generic_campaign, ssh_campaign
 from .measurement_draft import draft_measurement
 from .planning import draft_design, read_request
 from .plugins import available_problems
+from .project_summary import summarize_project
 from .proposals import campaign_evidence, propose, read_replay
 from .role_contracts import ResearchRequest
 from .runner import run_approved_plan
@@ -380,6 +381,14 @@ def _design_command(args: argparse.Namespace) -> int:
     return 0 if record["status"] == "ready_for_review" else 2
 
 
+def _project_summary_command(args: argparse.Namespace) -> int:
+    root = _project_root(Path.cwd(), args.project_dir)
+    output = args.output_dir or root / "runs" / "_project_summaries"
+    result = summarize_project(root, output.expanduser().resolve(), args.focus)
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="research-factory",
@@ -407,6 +416,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     plugins = commands.add_parser("plugins", help="List installed research problem plugins.")
     plugins.set_defaults(handler=_plugins_command)
+
+    project = commands.add_parser("project", help="Review recorded evidence across a research project.")
+    project_commands = project.add_subparsers(dest="project_command", required=True)
+    summary = project_commands.add_parser("summarize", help="Generate an evidence-linked project summary and figures.")
+    summary.add_argument("--project-dir", type=Path, help="Problem repo root. Defaults to the current Git repo.")
+    summary.add_argument("--output-dir", type=Path, help="Parent folder for timestamped summaries.")
+    summary.add_argument("--focus", help="Optional research question or theme to emphasize.")
+    summary.set_defaults(handler=_project_summary_command)
 
     experiment = commands.add_parser("experiment", help="Publish recorded experiment results to GitHub.")
     experiment_commands = experiment.add_subparsers(dest="experiment_command", required=True)

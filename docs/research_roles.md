@@ -13,6 +13,7 @@ these files with the CLI and validates the input and response in Python.
 | Measurement integrator | Reference materials → script and assumptions | `measurement draft` |
 | Results analyst | Evidence snapshot → cited findings and uncertainties | First stage of `campaign propose` |
 | Next experiment proposer | Evidence and analysis → proposed test, question, or stop recommendation | Second stage of `campaign propose` |
+| Project summarizer | Recorded experiment reports and tables → project narrative and figure specifications | `project summarize` |
 
 Edit `model` and `reasoning_effort` in the individual role file to configure
 that role. An editable installation picks up edits directly. Rebuild a wheel to
@@ -118,3 +119,37 @@ The model calls require the authenticated Codex CLI and send the supplied
 evidence or reference contents to the configured model. The CLI runs from a
 temporary directory with shell and web search disabled. For a blind
 evaluation, keep the simulator formula out of the supplied evidence.
+
+## Summarize a project and generate figures
+
+Run the summarizer from the problem repository or point it to the problem
+folder in a multi-root workspace.
+
+```powershell
+research-factory project summarize --project-dir .
+research-factory project summarize --project-dir . --focus "When does structure improve optimization?"
+```
+
+The role reads the project's README, Markdown under `experiments/`, saved
+campaign reports and summary JSON, and legacy run reports. It can plot CSVs
+under `experiments/`, campaign summary folders, and legacy run results. To
+include a table available only in MLflow, export it to
+`experiments/figure-data/` before invoking the command. The saved evidence
+catalog lists which sources and columns the role saw. It uses local files, so
+the MLflow server can be stopped.
+
+Each invocation writes a timestamped folder under
+`runs/_project_summaries/`. Use `--output-dir` to choose a different parent
+folder. The folder contains an evidence-linked `summary.md`, the source
+catalog in `evidence.json`, and the role and figure specifications in
+`summary.json`. Figures are exported as PNG and PDF. The report gives the
+source and instructions for each figure and lists any additional data
+needed for plots it could not generate.
+
+The renderer supports line, bar, and scatter plots. It can group comparisons
+and average within a specified unit, such as a synthetic library, to weight
+units equally. Optional intervals describe uncertainty across those units.
+Use an archived contrast column for matched effects. The role receives
+excerpts and column previews, and the renderer reads the CSV data locally.
+Calling the role uses the authenticated Codex CLI. The command spends zero
+measurement budget and saves its outputs to disk.

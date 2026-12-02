@@ -130,6 +130,64 @@ class ProposalInput(Contract):
     open_proposals: bool
 
 
+class ProjectSource(Contract):
+    id: str
+    path: str
+    kind: Literal["context", "report", "summary"]
+    excerpt: str
+
+
+class ProjectTable(Contract):
+    id: str
+    path: str
+    columns: list[str]
+    example: dict[str, str]
+
+
+class ProjectSummaryInput(Contract):
+    project: str
+    focus: str | None
+    sources: list[ProjectSource]
+    tables: list[ProjectTable]
+
+
+class FigureFilter(Contract):
+    column: str
+    value: str
+
+
+class ProjectFigure(Contract):
+    title: str
+    caption: str
+    table_id: str
+    kind: Literal["line", "bar", "scatter"]
+    x: str
+    y: list[str] = Field(min_length=1, max_length=6)
+    x_label: str
+    y_label: str
+    group: str | None
+    filters: list[FigureFilter]
+    replicate: str | None
+    interval: Literal["none", "t95"]
+    evidence_ids: list[str]
+
+
+class FigureRecipe(Contract):
+    title: str
+    instructions: str
+    evidence_ids: list[str]
+
+
+class ProjectSummaryOutput(Contract):
+    overview: Finding
+    milestones: list[Finding]
+    findings: list[Finding]
+    limitations: list[Finding]
+    open_questions: list[Finding]
+    figures: list[ProjectFigure]
+    figure_recipes: list[FigureRecipe]
+
+
 SCHEMAS: dict[str, type[Contract]] = {
     "research-request.v1": ResearchRequest,
     "research-brief.v1": ResearchBrief,
@@ -143,6 +201,8 @@ SCHEMAS: dict[str, type[Contract]] = {
     "research-analysis.v1": Analysis,
     "proposal-input.v3": ProposalInput,
     "experiment-proposal.v2": Decision,
+    "project-summary-input.v1": ProjectSummaryInput,
+    "project-summary-output.v1": ProjectSummaryOutput,
 }
 
 ROLE_CONTRACTS = {
@@ -152,4 +212,5 @@ ROLE_CONTRACTS = {
     "measurement_integrator": ("measurement-directions.v1", "measurement-draft.v1"),
     "results_analyst": ("research-evidence.v1", "research-analysis.v1"),
     "next_step_proposer": ("proposal-input.v3", "experiment-proposal.v2"),
+    "project_summarizer": ("project-summary-input.v1", "project-summary-output.v1"),
 }
