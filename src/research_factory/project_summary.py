@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
 
+from .experiment_report import campaign_report_paths
 from .model_roles import invoke_role, save_role_record
 from .project_figures import render_figure
 from .proposal_report import write_markdown
@@ -37,9 +38,9 @@ def _record_paths(root: Path) -> tuple[dict[Path, str], set[Path]]:
         children.remove("runs")
         runs = parent / "runs"
         for state in (runs / "_campaigns").glob("*"):
-            report = state / f"{state.name}.md"
-            if report.name not in published:
-                sources[report] = "report"
+            report, legacy = campaign_report_paths(state)
+            if report.name not in published and legacy.name not in published:
+                sources[report if report.is_file() else legacy] = "report"
             sources[state / "summary" / "summary.json"] = "summary"
             tables.update((state / "summary").glob("*.csv"))
         for state in runs.glob("[!_]*"):

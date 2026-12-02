@@ -37,6 +37,29 @@ def _append_note(lines: list[str], title: str, text: str) -> None:
         lines.extend(f"> {line}" if line else ">" for line in text.splitlines())
 
 
+def _campaign_issue(state: Path) -> dict | None:
+    receipt = state / "github-experiment.json"
+    try:
+        issue = json.loads(receipt.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+    if isinstance(issue, dict) and issue.get("key") == f"campaign:{state.name}":
+        number = issue.get("number")
+        if type(number) is int and number > 0:
+            return issue
+    return None
+
+
+def _campaign_report_path(state: Path, issue: dict | None) -> Path:
+    prefix = f"{issue['number']:04d}-" if issue is not None else ""
+    return state / f"{prefix}{state.name}.md"
+
+
+def campaign_report_paths(state: Path) -> tuple[Path, Path]:
+    """Return the numbered path when available, followed by the legacy path."""
+    return _campaign_report_path(state, _campaign_issue(state)), _campaign_report_path(state, None)
+
+
 def _current_proposal(state: Path, digest: str, rows: list[dict], completed: list[dict]):
     measured = [(event["mlflow_run_id"], event["result_sha256"]) for event in completed]
     initial = rows[:len(rows) - len(completed)]
@@ -78,6 +101,8 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
         raise RuntimeError("The campaign changed while building the report. Retry once the run finishes.")
 
     notes = _notes(root, state)
+    issue = _campaign_issue(state)
+    heading = f"Experiment #{issue['number']}" if issue is not None else "Experiment"
     objective = charter["goal"]["objective"]
     replay = charter.get("measurement_unit") == "replay_block"
     budget_text = (f"- Budget **{charter['budget']['max_new_measurements']}** archived-history replay blocks "
@@ -85,7 +110,7 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
                    f"- Budget **{charter['budget']['max_total_measurements']}** total and"
                    f" **{charter['budget']['max_new_measurements']}** new measurements")
     lines = [
-        f"# Experiment `{charter['charter_id']}`", "",
+        f"# {heading} `{charter['charter_id']}`", "",
         f"- Problem `{charter['experiment_id']}`",
         f"- Status `{status['status']}`",
         f"- {_link('Campaign charter', charter_path, state)}",
@@ -131,9 +156,8 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
             lines.append(f"- [{link_label}]({uri}/#/experiments/{run.info.experiment_id}/runs/{run_id})")
         else:
             lines.append(f"- Latest MLflow run ID `{run_id}` in the project tracking store")
-    if (receipt := state / "github-experiment.json").is_file():
-        issue = json.loads(receipt.read_text(encoding="utf-8"))
-        lines.append(f"- [GitHub experiment issue]({issue['url']})")
+    if issue and isinstance(url := issue.get("url"), str):
+        lines.append(f"- [GitHub experiment issue #{issue['number']}]({url})")
     if (summary_path := state / "summary" / "summary.json").is_file():
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
         if summary.get("charter_id") == charter["charter_id"] and summary.get("measurements") == len(rows):
@@ -165,4 +189,8 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
                       "Analysis will be added when a proposal is reviewed for these results.",
                       "", "## Next steps", "",
                       "Use a proposal checkpoint to review the results and recommend a follow-up."])
-    return write_markdown(state / f"{charter['charter_id']}.md", lines)
+    report = write_markdown(_campaign_report_path(state, issue), lines)
+    old_report = _campaign_report_path(state, None)
+    if old_report != report and old_report.is_file():
+        write_markdown(old_report, [f"# {heading}", "", _link("Open the current experiment report", report, state)])
+    return report

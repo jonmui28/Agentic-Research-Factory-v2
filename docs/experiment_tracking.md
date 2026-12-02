@@ -49,6 +49,14 @@ repository. Publication retries reuse the same issue and archive name. If
 historical source bytes can no longer be verified, the issue still records the
 execution times and explains that the source archive is unavailable.
 
+Once a campaign has a GitHub issue receipt, the factory names its Markdown
+report with the same four-digit issue prefix, for example
+`0040-p4-nbvmno-pima-ie-v1.md`. A campaign without an issue uses its charter
+ID for the report filename. When delayed publication assigns the issue
+number, the original report path links to the numbered report. Use the
+numbered filename when committing the experiment Markdown in the problem
+repository.
+
 ## Start the shared MLflow server
 
 P0, P1, and newly scaffolded problems use one MLflow server. With the Conda

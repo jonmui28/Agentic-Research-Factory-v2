@@ -320,6 +320,8 @@ def _experiment_publish_command(args: argparse.Namespace) -> int:
     else:
         issue = publish_run(root, tracking, args.run_id)
     print(f"GitHub experiment: {issue}")
+    if charter and (report := _refresh_experiment_report(charter, root)):
+        print(f"Experiment report: {report}")
     return 0
 
 

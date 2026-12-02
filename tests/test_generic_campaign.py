@@ -173,6 +173,15 @@ with patch("research_factory.experiment_tracking._publish", side_effect=fake_iss
                 text = report.read_text(encoding="utf-8")
                 self.assertIn(f"Hypothesis for {name}", text)
                 self.assertIn(f"Protocol for {name}", text)
+            path, old_report, name = reports[0]
+            receipt = old_report.with_name("github-experiment.json")
+            receipt.write_text(json.dumps({"key": f"campaign:{name}", "number": 40,
+                                           "url": "https://github.com/example/problem/issues/40"}), encoding="utf-8")
+            with patch("research_factory.experiment_report.campaign._history", return_value=[row]):
+                report = render_experiment_report(path, root, status)
+            self.assertEqual(report, old_report.with_name(f"0040-{name}.md"))
+            self.assertIn("GitHub experiment issue #40", report.read_text(encoding="utf-8"))
+            self.assertIn(f"({report.name})", old_report.read_text(encoding="utf-8"))
 
     def test_approved_measurement_source_is_immutable(self):
         with tempfile.TemporaryDirectory() as temp:
