@@ -51,7 +51,7 @@ def _campaign_issue(state: Path) -> dict | None:
 
 
 def _campaign_report_path(state: Path, issue: dict | None) -> Path:
-    prefix = f"{issue['number']:04d}-" if issue is not None else ""
+    prefix = f"{issue.get('experiment_number', issue['number']):04d}-" if issue is not None else ""
     return state / f"{prefix}{state.name}.md"
 
 
@@ -102,7 +102,7 @@ def render_experiment_report(charter_path: Path, root: Path, status: dict | None
 
     notes = _notes(root, state)
     issue = _campaign_issue(state)
-    heading = f"Experiment #{issue['number']}" if issue is not None else "Experiment"
+    heading = f"Experiment {issue.get('experiment_number', issue['number'])}" if issue is not None else "Experiment"
     objective = charter["goal"]["objective"]
     replay = charter.get("measurement_unit") == "replay_block"
     budget_text = (f"- Budget **{charter['budget']['max_new_measurements']}** archived-history replay blocks "

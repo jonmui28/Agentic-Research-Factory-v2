@@ -18,6 +18,7 @@ from . import generic_campaign as campaign
 from .approval import sha256_file
 from .experiment_source import campaign_sources, exact_plan_sources, save_source_archive, time_label, utc_time
 from .github import github_cli, publication_sidecar
+from .report_numbering import clean_title, numbered_body, recorded_number, reserve_number, write_report
 from .tracking import get_run, project_tracking, recorded_client
 
 
@@ -112,8 +113,12 @@ def _publication_lock(path: Path):
 
 
 def _publish(root: Path, config: ExperimentTracking, state: Path, key: str, title: str, summary: str,
-             *, source: _SourcePublication | None = None) -> str:
+             *, source: _SourcePublication | None = None, number_title: bool = False) -> str:
     repository = _verify_repository(root, config.repository)
+    experiment = reserve_number(repository, key, number=recorded_number(repository, state, key))
+    experiment_number = experiment["number"]
+    title = f"[Experiment {experiment_number}] {clean_title(title)}"
+    summary = numbered_body(experiment_number, title, summary)
     prefix = f"repos/{config.repository}"
     start = f"<!-- research-factory:{key} -->"
     end = f"<!-- /research-factory:{key} -->"
@@ -156,17 +161,16 @@ def _publish(root: Path, config: ExperimentTracking, state: Path, key: str, titl
         raise ValueError("GitHub issue is missing its experiment markers. Restore them before updating.")
     number = campaign._positive(existing["number"], "GitHub issue number")
     receipt = {"key": key, "repository": config.repository, "number": number,
-               "url": existing["html_url"]}
+               "url": existing["html_url"], "experiment_number": experiment_number,
+               "report": (Path("experiments") / experiment["report"]).as_posix()}
     temporary = receipt_path.with_suffix(".tmp")
     if previous_receipt is None:
         campaign._json(temporary, receipt)
         temporary.replace(receipt_path)
     data = {}
+    if existing.get("title", title) != title:
+        data["title"] = title
     if source is not None:
-        current_title = existing.get("title", title)
-        numbered_title = f"#{number} " + re.sub(r"^#\d+\s+", "", current_title)
-        if numbered_title != current_title:
-            data["title"] = numbered_title
         archive = save_source_archive(repository, number, key, source.started, source.files) if source.started else None
         if archive:
             relative = archive.relative_to(repository).as_posix()
@@ -199,6 +203,7 @@ def _publish(root: Path, config: ExperimentTracking, state: Path, key: str, titl
     if receipt != previous_receipt:
         campaign._json(temporary, receipt)
         temporary.replace(receipt_path)
+    write_report(repository, key, title, summary, number=experiment_number, issue_url=receipt["url"])
     return receipt["url"]
 
 

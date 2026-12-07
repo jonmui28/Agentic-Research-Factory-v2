@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,6 +51,17 @@ def _record_paths(root: Path) -> tuple[dict[Path, str], set[Path]]:
         {path: kind for path, kind in sources.items() if _safe_file(path, root)},
         {path for path in tables if _safe_file(path, root)},
     )
+
+
+def _experiment_numbers(root: Path, evidence: ProjectSummaryInput) -> list[int]:
+    """Use registered source identities; never infer numbers from issue IDs."""
+    index = root / "experiments/index.json"
+    if not index.is_file():
+        return []
+    records = json.loads(index.read_text(encoding="utf-8"))["experiments"]
+    paths = {source.path for source in evidence.sources if source.kind == "report"}
+    return sorted({row["number"] for row in records
+                   if f"experiments/{row['report']}" in paths or row.get("source_report") in paths})
 
 
 def _excerpt(path: Path, limit: int) -> str:
@@ -111,7 +123,12 @@ def _write_report(directory: Path, root: Path, evidence: ProjectSummaryInput,
     def finding(item: Finding) -> str:
         return f"{item.claim} {citations(item.evidence_ids)}"
 
-    lines = [f"# Project summary · {evidence.project}", "", finding(summary.overview)]
+    numbers = _experiment_numbers(root, evidence)
+    coverage = ", ".join(str(number) for number in numbers)
+    lines = [f"# Project summary · {evidence.project}", ""]
+    if numbers:
+        lines.extend([f"**Experiment coverage:** {coverage}.", ""])
+    lines.append(finding(summary.overview))
     for heading, items in (
         ("Experiment progression", summary.milestones),
         ("Findings", summary.findings),
@@ -149,7 +166,12 @@ def _write_report(directory: Path, root: Path, evidence: ProjectSummaryInput,
             lines.extend([f"### {recipe.title}", "", f"{recipe.instructions} {citations(recipe.evidence_ids)}", ""])
     lines.extend(["", "## Source inventory", ""])
     lines.extend(f"- {source_link(path, id)} · `{path}`" for id, path in records.items())
-    return write_markdown(directory / "summary.md", lines)
+    if not numbers:
+        return write_markdown(directory / "summary.md", lines)
+    prefix = f"{numbers[0]:04d}" if len(numbers) == 1 else f"{numbers[0]:04d}-{numbers[-1]:04d}"
+    report = write_markdown(directory / f"{prefix}-summary.md", lines)
+    write_markdown(directory / "summary.md", ["# Project summary", "", f"[Open the numbered summary]({report.name})"])
+    return report
 
 
 def summarize_project(root: Path, output_root: Path, focus: str | None) -> dict:

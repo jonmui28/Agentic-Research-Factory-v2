@@ -15,6 +15,7 @@ from . import __version__
 from .agents import create_plan, intake_agent, is_supported_experiment, validate_plan
 from .approval import sha256_file, write_approval
 from .experiment_report import render_experiment_report
+from .report_numbering import write_report as write_numbered_report
 from .experiment_tracking import load_tracking, publish_campaign, publish_run
 from .github import authenticated_owner
 from . import generic_campaign, ssh_campaign
@@ -307,6 +308,18 @@ def _refresh_experiment_report(charter: Path, root: Path, status: dict | None = 
         return None
 
 
+def _experiment_report_command(args: argparse.Namespace) -> int:
+    root = _project_root(Path.cwd(), args.project_dir)
+    root = _project_root(root)
+    source = args.source if args.source.is_absolute() else root / args.source
+    report = write_numbered_report(
+        root, args.key, args.title, source.read_text(encoding="utf-8-sig"),
+        number=args.number, source_report=source, status=args.status,
+    )
+    print(json.dumps({"experiment_report": str(report)}, indent=2))
+    return 0
+
+
 def _experiment_publish_command(args: argparse.Namespace) -> int:
     charter = args.charter.expanduser().resolve() if args.charter else None
     root = _project_root(charter or Path.cwd(), args.project_dir)
@@ -429,6 +442,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     experiment = commands.add_parser("experiment", help="Publish recorded experiment results to GitHub.")
     experiment_commands = experiment.add_subparsers(dest="experiment_command", required=True)
+    report = experiment_commands.add_parser("report", help="Prepare a numbered publication copy of a saved report without executing experiments.")
+    report.add_argument("--key", required=True, help="Stable key such as study:structure-conditions.")
+    report.add_argument("--title", required=True, help="Human-readable experiment title.")
+    report.add_argument("--source", type=Path, required=True, help="Existing Markdown report inside the project.")
+    report.add_argument("--number", type=int, help="Preserve a known experiment number; otherwise allocate the next number.")
+    report.add_argument("--status", help="Recorded outcome, including failures or preflight stops.")
+    report.add_argument("--project-dir", type=Path, help="Problem repository root.")
+    report.set_defaults(handler=_experiment_report_command)
     publish = experiment_commands.add_parser("publish", help="Publish or retry a GitHub experiment issue without running measurements.")
     source = publish.add_mutually_exclusive_group(required=True)
     source.add_argument("--charter", type=Path, help="Schema 2 campaign charter.")

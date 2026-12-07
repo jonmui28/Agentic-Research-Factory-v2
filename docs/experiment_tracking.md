@@ -49,13 +49,38 @@ repository. Publication retries reuse the same issue and archive name. If
 historical source bytes can no longer be verified, the issue still records the
 execution times and explains that the source archive is unavailable.
 
-Once a campaign has a GitHub issue receipt, the factory names its Markdown
-report with the same four-digit issue prefix, for example
-`0040-p4-nbvmno-pima-ie-v1.md`. A campaign without an issue uses its charter
-ID for the report filename. When delayed publication assigns the issue
-number, the original report path links to the numbered report. Use the
-numbered filename when committing the experiment Markdown in the problem
-repository.
+## Experiment numbers in every published report
+
+All campaign, exact-plan and standalone publications use a repository-wide
+experiment sequence, independent of GitHub issue numbers. The factory puts
+`[Experiment 16]` in the issue title and `Experiment 16` in its managed body,
+and writes `experiments/0016-<experiment-id>.md` with the same number in its
+heading and metadata. `experiments/index.json` preserves the stable key-to-number
+mapping; `experiments/INDEX.md` is its readable catalog. Commit these files
+with the report when uploading Markdown to GitHub. The factory does not
+automatically stage unrelated project changes or push Git commits.
+
+Program publications retain their recorded program experiment number.
+Unnumbered executions receive the next available repository number. Retries
+reuse the same identity; conflicting numbers fail instead of silently
+relabeling an experiment. GitHub receipts keep `number` for the issue number
+and record `experiment_number` separately. Existing source ZIP names keep
+their historical issue prefix; do not interpret that as an experiment number.
+Execution artifacts and pinned source reports remain unchanged.
+
+For a saved custom report or historical backfill, prepare the numbered copy
+without running any experiment or writing a GitHub issue:
+
+```powershell
+research-factory experiment report --project-dir path/to/problem --key study:structure-conditions --number 16 --title "Structural information conditions" --source studies/structure-conditions/FINDINGS.md --status complete
+```
+
+Omit `--number` only when the experiment has no previously assigned number.
+Import existing numbers before allocating new ones in a historical project.
+Relative figure and document links are rebased in the copy. Keep the index,
+numbered report and linked figures together when committing to GitHub.
+Do not assign new numbers to administrative summaries, turn a failed start
+into a success, or number separate arms as independent experiments.
 
 ## Start the shared MLflow server
 

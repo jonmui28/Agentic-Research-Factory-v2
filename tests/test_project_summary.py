@@ -72,3 +72,23 @@ def test_project_summary_cli_links_evidence_and_renders_a_figure(tmp_path, monke
 def test_figure_weights_replicates_equally():
     values = [(20, 0.0, "A"), (20, 0.0, "A"), (20, 6.0, "B")]
     assert _by_checkpoint(values, False) == {20: (3.0, None)}
+
+
+def test_summary_coverage_uses_registered_experiments_not_issue_ids(tmp_path):
+    from research_factory.report_numbering import write_report
+    from research_factory.role_contracts import ProjectSource, ProjectSummaryInput, ProjectSummaryOutput
+
+    numbered = write_report(tmp_path, "study:test", "A result", "Saved result.", number=16,
+                            issue_url="https://github.com/owner/problem/issues/71")
+    evidence = ProjectSummaryInput(project="Example", focus=None, tables=[], sources=[
+        ProjectSource(id="S001", path=numbered.relative_to(tmp_path).as_posix(), kind="report", excerpt="Saved result."),
+    ])
+    assert project_summary._experiment_numbers(tmp_path, evidence) == [16]
+    summary = ProjectSummaryOutput(overview={"claim": "Saved result.", "evidence_ids": ["S001"]},
+        milestones=[], findings=[], limitations=[], open_questions=[], figures=[], figure_recipes=[])
+    destination = tmp_path / "rendered"
+    destination.mkdir()
+    report = project_summary._write_report(destination, tmp_path, evidence, summary, [])
+    assert report.name == "0016-summary.md"
+    assert "**Experiment coverage:** 16." in report.read_text(encoding="utf-8")
+    assert "0016-summary.md" in (destination / "summary.md").read_text(encoding="utf-8")

@@ -94,7 +94,7 @@ class ExperimentTrackingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             receipt = root / "github-experiment.json"
-            with patch("research_factory.experiment_tracking._verify_repository"), patch(
+            with patch("research_factory.experiment_tracking._verify_repository", return_value=root), patch(
                 "research_factory.experiment_tracking._api", side_effect=api
             ):
                 self.assertEqual(_publish(root, config, root, "campaign:demo", "[Experiment] demo", "Step 1"),
@@ -109,6 +109,7 @@ class ExperimentTrackingTests(unittest.TestCase):
             self.assertEqual(len(updated), 1)
             self.assertTrue(updated[0]["body"].startswith("Researcher's note"))
             self.assertEqual(json.loads(receipt.read_text(encoding="utf-8"))["number"], 17)
+            self.assertEqual(json.loads(receipt.read_text(encoding="utf-8"))["experiment_number"], 1)
 
     def test_problem_repo_must_match_destination(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -234,7 +235,7 @@ class ExperimentTrackingTests(unittest.TestCase):
                 self.assertEqual(metadata["issue_number"], 14)
                 self.assertEqual(set(metadata["files"]), {"measurement.py", "score.py", "runs/helper.py"})
                 self.assertEqual(saved.read("source/measurement.py"), worker)
-            self.assertEqual(issue["title"], "#14 [Experiment] demo")
+            self.assertEqual(issue["title"], "[Experiment 1] demo")
             self.assertTrue(issue["body"].endswith("Researcher's note"))
             self.assertIn("Started `2026-11-30T21:50:23Z`", issue["body"])
             self.assertIn("Completed `2026-12-01T17:00:21Z`", issue["body"])
