@@ -19,6 +19,7 @@ from typing import Any
 from . import __version__
 from .approval import sha256_file
 from .github import publication_sidecar
+from .repository_sync import require_published
 from . import tracking
 
 
@@ -467,6 +468,7 @@ def _initialize(path: Path, root: Path, charter: dict, script: str) -> None:
 
 
 def run_campaign(path: Path, root: Path, max_steps: int, *, remote_worker: bool = False) -> dict[str, Any]:
+    require_published(root)
     charter = load_charter(path, root)
     if bool(charter.get("execution")) != remote_worker:
         raise ValueError("Use the approved SSH launcher for a remote charter.")

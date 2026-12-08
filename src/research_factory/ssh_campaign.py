@@ -22,6 +22,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from . import generic_campaign as campaign, tracking
 from .approval import sha256_file
 from .github import publication_sidecar
+from .repository_sync import require_published
 
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _RESULT = "result.zip"
@@ -261,6 +262,7 @@ def _import_result(bundle: Path, root: Path, charter: dict, job_id: str) -> None
 
 
 def run(path: Path, root: Path, target: dict) -> dict:
+    require_published(root)
     charter = campaign.load_charter(path, root)
     if not charter.get("execution"):
         raise ValueError("SSH requires a charter with execution.backend set to ssh_slurm.")

@@ -19,6 +19,7 @@ from .approval import sha256_file
 from .experiment_source import campaign_sources, exact_plan_sources, save_source_archive, time_label, utc_time
 from .github import github_cli, publication_sidecar
 from .report_numbering import clean_title, numbered_body, recorded_number, reserve_number, write_report
+from .repository_sync import mark_pending, sync_report
 from .tracking import get_run, project_tracking, recorded_client
 
 
@@ -31,6 +32,8 @@ _RUN_ID = r"[0-9a-f]{32}"
 class ExperimentTracking:
     repository: str
     mlflow_url: str
+    branch: str | None = None
+    publish_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -49,8 +52,13 @@ def load_tracking(root: Path) -> ExperimentTracking | None:
         section = tomllib.loads(sidecar.read_text(encoding="utf-8")).get("experiment_tracking")
     if section is None:
         return None
-    if not isinstance(section, dict) or set(section) != {"repository", "mlflow_url"}:
-        raise ValueError("experiment_tracking requires repository and mlflow_url.")
+    return _tracking_config(section)
+
+
+def _tracking_config(section: dict) -> ExperimentTracking:
+    if (not isinstance(section, dict) or not {"repository", "mlflow_url"} <= set(section)
+            or set(section) - {"repository", "mlflow_url", "branch", "publish_paths"}):
+        raise ValueError("experiment_tracking requires repository and mlflow_url; branch and publish_paths are optional.")
     repository, url = section["repository"], section["mlflow_url"]
     if (not isinstance(repository, str) or not re.fullmatch(_REPOSITORY, repository)
             or repository.split("/")[1] in {".", ".."}):
@@ -61,7 +69,16 @@ def load_tracking(root: Path) -> ExperimentTracking | None:
     if (parts.scheme not in {"http", "https"} or not parts.hostname or parts.username is not None
             or parts.query or parts.fragment):
         raise ValueError("Set the MLflow UI base URL without credentials, a run fragment, or query parameters.")
-    return ExperimentTracking(repository, url.rstrip("/"))
+    branch = section.get("branch")
+    if branch is not None and (not isinstance(branch, str) or not branch or branch.startswith('-')
+                               or re.search(r'[\s~^:?*\[\\]', branch) or '..' in branch or '@{' in branch):
+        raise ValueError("experiment_tracking.branch must be a Git branch name.")
+    paths = section.get("publish_paths", [])
+    if not isinstance(paths, list) or any(not isinstance(item, str) or not item for item in paths):
+        raise ValueError("experiment_tracking.publish_paths must list exact repository-relative files.")
+    if any(Path(item).is_absolute() or '..' in Path(item).parts or re.search(r'[*?\[\]]', item) for item in paths):
+        raise ValueError("Publication paths cannot escape the repository or use directory/glob discovery.")
+    return ExperimentTracking(repository, url.rstrip("/"), branch, tuple(paths))
 
 
 def _command(root: Path, argv: list[str]) -> str:
@@ -113,8 +130,10 @@ def _publication_lock(path: Path):
 
 
 def _publish(root: Path, config: ExperimentTracking, state: Path, key: str, title: str, summary: str,
-             *, source: _SourcePublication | None = None, number_title: bool = False) -> str:
+             *, source: _SourcePublication | None = None, number_title: bool = False,
+             status: str | None = None) -> str:
     repository = _verify_repository(root, config.repository)
+    mark_pending(repository, key, config.repository, issue_pending=True)
     experiment = reserve_number(repository, key, number=recorded_number(repository, state, key))
     experiment_number = experiment["number"]
     title = f"[Experiment {experiment_number}] {clean_title(title)}"
@@ -203,7 +222,13 @@ def _publish(root: Path, config: ExperimentTracking, state: Path, key: str, titl
     if receipt != previous_receipt:
         campaign._json(temporary, receipt)
         temporary.replace(receipt_path)
-    write_report(repository, key, title, summary, number=experiment_number, issue_url=receipt["url"])
+    write_report(repository, key, title, summary, number=experiment_number, issue_url=receipt["url"], status=status)
+    mark_pending(repository, key, config.repository)
+    synced = sync_report(repository, config.repository, key, branch=config.branch,
+                         include=tuple(Path(item) for item in config.publish_paths))
+    receipt.update(github_publication="published", git_commit=synced["verified_remote_commit"], git_branch=synced["branch"])
+    campaign._json(temporary, receipt)
+    temporary.replace(receipt_path)
     return receipt["url"]
 
 
@@ -261,9 +286,16 @@ def publish_run(root: Path, config: ExperimentTracking, run_id: str) -> str:
         raise ValueError("Expected a recorded MLflow run ID.")
     state = root / "runs" / run_id
     manifest = json.loads((state / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("run_id") != run_id or manifest.get("status") != "FINISHED":
-        raise ValueError("The run manifest does not identify a finished run.")
+    if manifest.get("run_id") != run_id or manifest.get("status") not in {"FINISHED", "FAILED"}:
+        raise ValueError("The run manifest does not identify a completed or failed run.")
     with _publication_lock(state / "github-experiment.lock"):
+        if manifest['status'] == 'FAILED':
+            body = (f"Experiment `{manifest['experiment_id']}`, plan `{manifest['plan_id']}`.\n\n"
+                    "- Status `FAILED`\n"
+                    f"{_time_lines(utc_time(manifest.get('started_at')), utc_time(manifest.get('completed_at')))}"
+                    f"- MLflow run ID `{run_id}`. See the local run log for the failure details.\n")
+            return _publish(root, config, state, f"run:{run_id}", f"[Experiment] {manifest['plan_id']}",
+                            body, number_title=True, status='failed')
         uri = manifest.get("mlflow_tracking_uri")
         link_config = _link_config(root, config, uri)
         client = _client(root, uri)
@@ -279,13 +311,14 @@ def publish_run(root: Path, config: ExperimentTracking, run_id: str) -> str:
                 + _access_note(link_config))
         source = _SourcePublication(started, exact_plan_sources(root, state, manifest), client, run_id,
                                     f"{experiment}/runs/{run_id}")
-        return _publish(root, config, state, f"run:{run_id}", f"[Experiment] {manifest['plan_id']}", body, source=source)
+        return _publish(root, config, state, f"run:{run_id}", f"[Experiment] {manifest['plan_id']}", body, source=source,
+                        status=manifest['status'].lower())
 
 
 def publish_campaign(path: Path, root: Path, config: ExperimentTracking, *, historical: bool = False) -> str | None:
     charter = campaign.load_charter(path, root)
     state = campaign._state(root, charter)
-    if not state.exists() or not any(event["type"] == "completed" for event in campaign._events(root, charter)):
+    if not state.exists() or not any(event["type"] in {"completed", "failed"} for event in campaign._events(root, charter)):
         return None
     with _publication_lock(state / "github-experiment.lock"):
         charter_digest = sha256_file(path)
@@ -299,6 +332,16 @@ def publish_campaign(path: Path, root: Path, config: ExperimentTracking, *, hist
         completed = [event for event in events if event["type"] == "completed"]
         started = next((instant for event in events if event["type"] == "started"
                         and (instant := utc_time(event.get("at")))), None)
+        if not completed:
+            failed = [event for event in events if event['type'] == 'failed']
+            finished = utc_time(failed[-1].get('at'))
+            body = (f"Campaign `{charter['charter_id']}` for `{charter['experiment_id']}`.\n\n"
+                    f"- Status `{status['status']}`\n"
+                    f"{_time_lines(started, finished)}"
+                    f"- Measurement step {failed[-1]['step']} failed. See the local run log.\n"
+                    '- Completed measurements: 0.\n')
+            return _publish(root, config, state, f"campaign:{charter['charter_id']}",
+                            f"[Experiment] {charter['charter_id']}", body, status=status['status'])
         finished = utc_time(completed[-1].get("at"))
         uris = {event.get("mlflow_tracking_uri") for event in completed}
         if len(uris) != 1:
@@ -345,4 +388,4 @@ def publish_campaign(path: Path, root: Path, config: ExperimentTracking, *, hist
         source = _SourcePublication(started, campaign_sources(root, charter, approval), client, first_run,
                                     f"{first_experiment}/runs/{first_run}")
         return _publish(root, config, state, f"campaign:{charter['charter_id']}",
-                        f"[Experiment] {charter['charter_id']}", body, source=source)
+                        f"[Experiment] {charter['charter_id']}", body, source=source, status=status['status'])

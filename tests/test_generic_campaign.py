@@ -108,7 +108,7 @@ path = Path(sys.argv[1])
 args = build_parser().parse_args(["campaign", "run", "--charter", str(path),
                                   "--project-dir", str(path.parents[1]), "--max-steps", "2"])
 
-def fake_issue(root, config, state, key, title, summary, *, source):
+def fake_issue(root, config, state, key, title, summary, *, source, status):
     (state / "published-summary.md").write_text(summary, encoding="utf-8")
     assert config.repository == "test-owner/test-problem"
     assert key == "campaign:test-campaign"

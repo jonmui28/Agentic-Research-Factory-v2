@@ -8,6 +8,9 @@ GitHub CLI with an account that can create issues and labels in that repo.
 [experiment_tracking]
 repository = "owner/problem-repo"
 mlflow_url = "http://127.0.0.1:5002"
+branch = "main"
+# Optional exact, reviewed repository-relative publication files; no globs.
+publish_paths = []
 ```
 
 `init-problem` configures this destination for new GitHub repositories. For
@@ -56,9 +59,10 @@ experiment sequence, independent of GitHub issue numbers. The factory puts
 `[Experiment 16]` in the issue title and `Experiment 16` in its managed body,
 and writes `experiments/0016-<experiment-id>.md` with the same number in its
 heading and metadata. `experiments/index.json` preserves the stable key-to-number
-mapping; `experiments/INDEX.md` is its readable catalog. Commit these files
-with the report when uploading Markdown to GitHub. The factory does not
-automatically stage unrelated project changes or push Git commits.
+mapping; `experiments/INDEX.md` is its readable catalog. After an authorized
+publication, the factory commits and pushes the numbered report, both indexes
+and `experiments/LATEST.md`. It verifies that the configured remote branch
+reports the exact publication commit before returning `published`.
 
 Program publications retain their recorded program experiment number.
 Unnumbered executions receive the next available repository number. Retries
@@ -72,7 +76,7 @@ For a saved custom report or historical backfill, prepare the numbered copy
 without running any experiment or writing a GitHub issue:
 
 ```powershell
-research-factory experiment report --project-dir path/to/problem --key study:structure-conditions --number 16 --title "Structural information conditions" --source studies/structure-conditions/FINDINGS.md --status complete
+research-factory experiment report --project-dir path/to/problem --key study:structure-conditions --number 16 --title "Structural information conditions" --source studies/structure-conditions/FINDINGS.md --status complete --local-only
 ```
 
 Omit `--number` only when the experiment has no previously assigned number.
@@ -81,6 +85,50 @@ Relative figure and document links are rebased in the copy. Keep the index,
 numbered report and linked figures together when committing to GitHub.
 Do not assign new numbers to administrative summaries, turn a failed start
 into a success, or number separate arms as independent experiments.
+
+## Automatic repository synchronization
+
+GitHub-authorized campaign and exact-plan publications now include Git commit,
+push and remote-ref verification. SSH results are published by the local
+coordinator after collection, never by the numerical worker. Program replays
+using the shared campaign publisher inherit the same publication step.
+Local-only projects retain local-only execution.
+
+Set `branch` to the authorized destination. If omitted, the current branch must
+already have an `origin` upstream. The destination must exist and the checkout
+must match it, apart from previously recorded publication commits. The factory
+does not guess a default branch, force-push, merge divergent history or include
+unrelated unpublished commits. Unrelated staged and unstaged work stays intact.
+
+The automatic payload is limited to the numbered Markdown report, both report
+indexes and the generated latest-publication pointer. Additional figures,
+source ZIPs, result bundles, manifests and updated project overviews must be
+listed as exact files in `publish_paths` or supplied with repeated `--include`.
+Directories, links and artifact manifests do not expand that list. New or
+changed local Markdown dependencies must be explicitly included; missing
+dependencies stop publication instead of creating broken report links.
+
+For a custom study, finish the result analysis, numbered report, figures and
+overview updates, then use the same completion step:
+
+```powershell
+research-factory experiment sync --key study:structure-conditions --include studies/structure-conditions/FINDINGS.md --include studies/structure-conditions/results.png --include README.md
+```
+
+Without project tracking settings, supply `--repository owner/problem-repo`
+and `--branch main` explicitly. `experiment report` also synchronizes when
+tracking is configured; `--local-only` prepares a draft or historical backfill
+without a push. `sync` never executes measurements or allocates another
+experiment number.
+
+The coordinator writes a durable receipt under `runs/_publication/` before
+GitHub publication. A failed issue update, commit, push or verification remains
+`pending`; new experiment starts are blocked. Retry `experiment publish` if
+the issue stage is pending, or `experiment sync --key <recorded-key>` for a file
+publication outage. Retries reuse the issue, experiment number and any already
+created publication commit. Results and charged starts are retained unchanged.
+An outage is never reported as successful GitHub synchronization. Inspect the
+receipt's error and reconcile a changed checkout or stale lock before retrying.
 
 ## Start the shared MLflow server
 

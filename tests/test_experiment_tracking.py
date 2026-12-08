@@ -19,6 +19,41 @@ from research_factory.experiment_tracking import (
 
 
 class ExperimentTrackingTests(unittest.TestCase):
+    def setUp(self):
+        sync = patch('research_factory.experiment_tracking.sync_report', return_value={
+            'verified_remote_commit': 'f' * 40, 'branch': 'main'})
+        self.sync = sync.start()
+        self.addCleanup(sync.stop)
+
+    def test_issue_outage_leaves_durable_pending_publication(self):
+        from research_factory.repository_sync import require_published
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / '.git').mkdir()
+            state = root / 'runs/test'
+            state.mkdir(parents=True)
+            with patch('research_factory.experiment_tracking._verify_repository', return_value=root), patch(
+                'research_factory.experiment_tracking._api', side_effect=RuntimeError('offline')
+            ):
+                with self.assertRaisesRegex(RuntimeError, 'offline'):
+                    _publish(root, ExperimentTracking('owner/problem','http://localhost:5002'),
+                             state, 'run:test', 'Test', 'Saved result')
+            with self.assertRaisesRegex(RuntimeError, 'experiment publish'):
+                require_published(root)
+            self.sync.assert_not_called()
+
+    def test_failed_run_publishes_its_failure_without_requiring_finished_mlflow(self):
+        run_id = 'd' * 32
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            state = root/'runs'/run_id
+            state.mkdir(parents=True)
+            (state/'manifest.json').write_text(json.dumps({'run_id':run_id,'status':'FAILED',
+                'plan_id':'failed-plan','experiment_id':'toy'}))
+            with patch('research_factory.experiment_tracking._publish', return_value='issue') as publish:
+                self.assertEqual(publish_run(root, ExperimentTracking('owner/problem','http://localhost:5002'),run_id),'issue')
+            self.assertEqual(publish.call_args.kwargs['status'],'failed')
+
     def test_init_problem_provisions_github_unless_local_only(self):
         variants = [([], "public"), (["--visibility", "private"], "private"), (["--local-only"], None)]
         for flags, visibility in variants:

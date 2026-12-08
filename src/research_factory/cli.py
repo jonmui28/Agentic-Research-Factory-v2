@@ -16,6 +16,7 @@ from .agents import create_plan, intake_agent, is_supported_experiment, validate
 from .approval import sha256_file, write_approval
 from .experiment_report import render_experiment_report
 from .report_numbering import write_report as write_numbered_report
+from .repository_sync import require_published, sync_report
 from .experiment_tracking import load_tracking, publish_campaign, publish_run
 from .github import authenticated_owner
 from . import generic_campaign, ssh_campaign
@@ -174,7 +175,13 @@ def _run_command(args: argparse.Namespace) -> int:
     project_root = _project_root(plan_path, args.project_dir)
     plan = _load_plan(plan_path, project_root)
     tracking = load_tracking(project_root)
-    run_dir = run_approved_plan(plan_path, plan, project_root)
+    failed: list[str] = []
+    try:
+        run_dir = run_approved_plan(plan_path, plan, project_root, on_recorded_failure=failed.append)
+    except Exception:
+        if tracking is not None and failed:
+            _publish_after_run(lambda: publish_run(project_root, tracking, failed[-1]))
+        raise
     print(f"Experiment finished. MLflow run ID: {run_dir.name}")
     print(f"Local results: {run_dir}")
     shared = project_tracking(project_root)
@@ -186,6 +193,9 @@ def _run_command(args: argparse.Namespace) -> int:
         issue = _publish_after_run(lambda: publish_run(project_root, tracking, run_dir.name))
         if issue:
             print(f"GitHub experiment: {issue}")
+        else:
+            print(f"GitHub publication pending. Retry experiment publish --run-id {run_dir.name}.")
+            return 1
     return 0
 
 
@@ -285,10 +295,13 @@ def _campaign_command(args: argparse.Namespace) -> int:
         issue = _publish_after_run(lambda: publish_campaign(charter_path, project_root, tracking))
         if issue:
             status["github_issue"] = issue
+            status["github_publication"] = "published"
+        elif status["completed_steps"] or status["status"] == "failed":
+            status["github_publication"] = "pending"
     if report := _refresh_experiment_report(charter_path, project_root, status):
         status["experiment_report"] = str(report)
     print(json.dumps(status, indent=2))
-    return 0
+    return 1 if status.get("github_publication") == "pending" else 0
 
 
 def _publish_after_run(publish):
@@ -310,13 +323,37 @@ def _refresh_experiment_report(charter: Path, root: Path, status: dict | None = 
 
 def _experiment_report_command(args: argparse.Namespace) -> int:
     root = _project_root(Path.cwd(), args.project_dir)
+    project = root
     root = _project_root(root)
     source = args.source if args.source.is_absolute() else root / args.source
     report = write_numbered_report(
         root, args.key, args.title, source.read_text(encoding="utf-8-sig"),
         number=args.number, source_report=source, status=args.status,
     )
-    print(json.dumps({"experiment_report": str(report)}, indent=2))
+    result = {"experiment_report": str(report)}
+    tracking = load_tracking(project) if (project / 'research-factory.toml').exists() else None
+    if tracking and not args.local_only:
+        synced = sync_report(root, tracking.repository, args.key, branch=tracking.branch,
+                             include=tuple(Path(item) for item in tracking.publish_paths) + tuple(args.include))
+        result.update(github_publication='published', github_commit=synced['verified_remote_commit'])
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def _experiment_sync_command(args: argparse.Namespace) -> int:
+    root = _project_root(Path.cwd(), args.project_dir)
+    project = root
+    root = _project_root(root)
+    tracking = load_tracking(project) if (project / 'research-factory.toml').exists() else None
+    repository = args.repository or (tracking.repository if tracking else None)
+    if repository is None:
+        raise ValueError('Configure experiment_tracking or supply --repository owner/repo.')
+    if tracking and repository.casefold() != tracking.repository.casefold():
+        raise ValueError('The sync repository differs from configured experiment tracking.')
+    branch = args.branch or (tracking.branch if tracking else None)
+    include = tuple(Path(item) for item in tracking.publish_paths) if tracking else ()
+    receipt = sync_report(root, repository, args.key, branch=branch, include=include + tuple(args.include))
+    print(json.dumps(receipt, indent=2))
     return 0
 
 
@@ -449,7 +486,16 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--number", type=int, help="Preserve a known experiment number; otherwise allocate the next number.")
     report.add_argument("--status", help="Recorded outcome, including failures or preflight stops.")
     report.add_argument("--project-dir", type=Path, help="Problem repository root.")
+    report.add_argument("--local-only", action="store_true", help="Prepare a draft without GitHub publication.")
+    report.add_argument("--include", type=Path, action="append", default=[], help="Exact additional file reviewed for publication; repeat as needed.")
     report.set_defaults(handler=_experiment_report_command)
+    sync = experiment_commands.add_parser("sync", help="Commit, push and verify a recorded report without running measurements.")
+    sync.add_argument("--key", required=True, help="Existing stable experiment report key.")
+    sync.add_argument("--repository", help="GitHub owner/repo; defaults to configured experiment tracking.")
+    sync.add_argument("--branch", help="Authorized destination branch; otherwise use configured branch or origin upstream.")
+    sync.add_argument("--include", type=Path, action="append", default=[], help="Exact additional file reviewed for publication; repeat as needed.")
+    sync.add_argument("--project-dir", type=Path, help="Problem repository root.")
+    sync.set_defaults(handler=_experiment_sync_command)
     publish = experiment_commands.add_parser("publish", help="Publish or retry a GitHub experiment issue without running measurements.")
     source = publish.add_mutually_exclusive_group(required=True)
     source.add_argument("--charter", type=Path, help="Schema 2 campaign charter.")
@@ -532,6 +578,9 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     try:
+        # Also guard script-run wrappers that may be added by local extensions.
+        if getattr(args, 'experiment_command', None) == 'run':
+            require_published(_project_root(Path.cwd(), args.project_dir))
         result = args.handler(args)
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
         print(f"Error: {error}", file=sys.stderr)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable
 from datetime import datetime, timezone
 from math import isfinite
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any
 from .agents import is_supported_experiment
 from .approval import load_valid_approval, sha256_file
 from .plugins import code_fingerprints, get_problem
+from .repository_sync import require_published
 from .tracking import mlflow_run
 
 
@@ -44,7 +46,9 @@ def _source_dirty(project_root: Path) -> bool:
 def run_approved_plan(
     plan_path: Path, plan: dict[str, Any], project_root: Path,
     campaign_authorization: dict[str, Any] | None = None,
+    *, on_recorded_failure: Callable[[str], None] | None = None,
 ) -> Path:
+    require_published(project_root)
     if not plan.get("plan_review", {}).get("eligible_for_approval"):
         raise ValueError("This plan is not eligible for approval or execution.")
     if campaign_authorization is not None:
@@ -215,4 +219,6 @@ def run_approved_plan(
                 tracked.log_artifacts(run_dir)
             except Exception:
                 pass
+            if on_recorded_failure is not None:
+                on_recorded_failure(run_id)
             raise

@@ -15,6 +15,27 @@ from research_factory.report_numbering import recorded_number, reserve_number, w
 
 
 class ReportNumberingTests(unittest.TestCase):
+    def setUp(self):
+        sync = patch('research_factory.experiment_tracking.sync_report', return_value={
+            'verified_remote_commit': 'f' * 40, 'branch': 'main'})
+        sync.start()
+        self.addCleanup(sync.stop)
+
+    def test_report_cli_syncs_configured_project_unless_explicitly_local(self):
+        for local in [False, True]:
+            with self.subTest(local=local), TemporaryDirectory() as temp:
+                root = Path(temp)
+                (root / 'old.md').write_text('# Preserved result\n\nNo gain established.\n')
+                (root / 'research-factory.toml').write_text('[experiment_tracking]\nrepository="owner/problem"\nmlflow_url="http://localhost:5002"\nbranch="main"\n')
+                command = ['experiment','report','--project-dir',temp,'--key','study:test',
+                           '--title','Test','--source','old.md','--include','old.md']
+                args = build_parser().parse_args(command + (['--local-only'] if local else []))
+                with patch('research_factory.cli._project_root', return_value=root), patch(
+                    'research_factory.cli.sync_report', return_value={'verified_remote_commit':'f'*40}
+                ) as publish, redirect_stdout(io.StringIO()):
+                    self.assertEqual(args.handler(args), 0)
+                self.assertEqual(publish.call_count, 0 if local else 1)
+
     def test_one_sequence_across_run_types_and_retries(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

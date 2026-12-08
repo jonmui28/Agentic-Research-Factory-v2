@@ -78,6 +78,13 @@ Each problem can publish an issue labeled `experiment` in its own GitHub
 repository, with links to the recorded MLflow results. See the
 [experiment tracking guide](docs/experiment_tracking.md) for setup and retries.
 
+Authorized experiment publication also commits and pushes the numbered report
+and report indexes, then verifies the configured GitHub branch. Figures, result
+bundles and overview updates use an explicit file list. Publication failures
+retain results and block new experiment starts until synchronization succeeds.
+Custom coordinators use `research-factory experiment sync`; it never reruns
+measurements or consumes a new experiment slot.
+
 Start the shared MLflow service once with `research-factory tracking serve`
 before running P0, P1, or any newly scaffolded problem. Each problem gets
 its own experiment in the shared UI at `http://127.0.0.1:5002`.

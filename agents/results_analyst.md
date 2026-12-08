@@ -22,3 +22,14 @@ substitute GitHub issue IDs, start counts, arms or Slurm job IDs. Publish a
 numbered copy with `research-factory experiment report` for custom studies.
 Keep source evidence unchanged and retain failed or stopped outcomes. A
 project summary should state the experiment numbers or ranges it covers.
+
+After each experiment, update the numbered report, interpretation, limitations,
+figures and current project overview before closing the workflow. For custom
+studies, finish with `research-factory experiment sync --key <recorded-key>`.
+Declare every additional reviewed file, including updated overviews, figures,
+result-bundle parts and manifests, with exact `--include` paths or the project's
+`experiment_tracking.publish_paths`; no directory or artifact discovery grants
+publication authority. Use the authorized repository and branch. Report GitHub
+as synchronized only after its branch verifies the publication commit. A pending
+publication blocks the next experiment; retry publication without rerunning
+science. Preserve failed/stopped outcomes and original frozen evidence.
