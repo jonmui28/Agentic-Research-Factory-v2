@@ -19,7 +19,7 @@ from .approval import sha256_file
 from .experiment_source import campaign_sources, exact_plan_sources, save_source_archive, time_label, utc_time
 from .github import github_cli, publication_sidecar
 from .report_numbering import clean_title, numbered_body, recorded_number, reserve_number, write_report
-from .repository_sync import mark_pending, sync_report
+from .repository_sync import mark_pending, queue_publication, sync_report
 from .tracking import get_run, project_tracking, recorded_client
 
 
@@ -289,6 +289,7 @@ def publish_run(root: Path, config: ExperimentTracking, run_id: str) -> str:
     if manifest.get("run_id") != run_id or manifest.get("status") not in {"FINISHED", "FAILED"}:
         raise ValueError("The run manifest does not identify a completed or failed run.")
     with _publication_lock(state / "github-experiment.lock"):
+        queue_publication(root, f'run:{run_id}', config.repository)
         if manifest['status'] == 'FAILED':
             body = (f"Experiment `{manifest['experiment_id']}`, plan `{manifest['plan_id']}`.\n\n"
                     "- Status `FAILED`\n"
@@ -321,6 +322,7 @@ def publish_campaign(path: Path, root: Path, config: ExperimentTracking, *, hist
     if not state.exists() or not any(event["type"] in {"completed", "failed"} for event in campaign._events(root, charter)):
         return None
     with _publication_lock(state / "github-experiment.lock"):
+        queue_publication(root, f"campaign:{charter['charter_id']}", config.repository)
         charter_digest = sha256_file(path)
         approval = json.loads((state / "charter.approval.json").read_text(encoding="utf-8"))
         if approval.get("charter_sha256") != charter_digest:

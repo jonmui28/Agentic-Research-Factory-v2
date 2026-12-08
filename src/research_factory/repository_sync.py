@@ -58,6 +58,12 @@ def require_published(root: Path) -> None:
                                f'Retry with {command} before another experiment; no measurements need repeating.')
 
 
+def queue_publication(root: Path, key: str, repository: str) -> None:
+    """Queue a saved result before MLflow/source validation or issue API access."""
+    if git_root := _root(root):
+        mark_pending(git_root, key, repository, issue_pending=True)
+
+
 def _git(root: Path, *args: str) -> str:
     result = subprocess.run(
         ['git', *args], cwd=root, capture_output=True, encoding='utf-8', errors='replace',
@@ -148,6 +154,7 @@ def sync_report(root: Path, repository: str, key: str, *, branch: str | None = N
     try:
         with _locked(root):
             _verify_origin(root, repository)
+            branch = branch or record.get('branch')
             if branch is None:
                 upstream = _git(root, 'rev-parse', '--symbolic-full-name', '@{upstream}')
                 if not upstream.startswith('refs/remotes/origin/'):

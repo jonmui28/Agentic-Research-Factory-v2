@@ -54,6 +54,22 @@ class ExperimentTrackingTests(unittest.TestCase):
                 self.assertEqual(publish_run(root, ExperimentTracking('owner/problem','http://localhost:5002'),run_id),'issue')
             self.assertEqual(publish.call_args.kwargs['status'],'failed')
 
+    def test_saved_result_is_pending_if_mlflow_validation_is_offline(self):
+        from research_factory.repository_sync import require_published
+        run_id = 'e' * 32
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root/'.git').mkdir()
+            state = root/'runs'/run_id
+            state.mkdir(parents=True)
+            (state/'manifest.json').write_text(json.dumps({'run_id':run_id,'status':'FINISHED',
+                'plan_id':'finished-plan','experiment_id':'toy'}))
+            with patch('research_factory.experiment_tracking._client',side_effect=RuntimeError('MLflow offline')):
+                with self.assertRaisesRegex(RuntimeError,'MLflow offline'):
+                    publish_run(root,ExperimentTracking('owner/problem','http://localhost:5002'),run_id)
+            with self.assertRaisesRegex(RuntimeError,'publication is pending'):
+                require_published(root)
+
     def test_init_problem_provisions_github_unless_local_only(self):
         variants = [([], "public"), (["--visibility", "private"], "private"), (["--local-only"], None)]
         for flags, visibility in variants:
